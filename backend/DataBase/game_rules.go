@@ -106,6 +106,160 @@ var SubclassRules = map[string]SubclassRule{
 	},
 }
 
+// --- ПРЕДМЕТЫ ---
+
+// ItemDef описывает свойства предмета. Его экземпляр в инвентаре ссылается на ID.
+type ItemDef struct {
+	ID         string
+	Name       string
+	Weapon     *WeaponSpec
+	Equipment  *EquipmentSpec
+	Tool       *ToolSpec
+	Consumable *ConsumableSpec
+}
+
+type Dice struct {
+	Count int
+	Sides int
+}
+
+type WeaponRange struct {
+	NormalFeet int
+	LongFeet   int
+}
+
+type WeaponSpec struct {
+	Damage          Dice
+	DamageType      string
+	Hands           int
+	TwoHandedDamage *Dice
+	Melee           bool
+	Range           *WeaponRange
+	AttackStats     []string
+	AmmunitionID    string
+}
+
+type ArmorSpec struct {
+	Category            ArmorType
+	BaseAC              int
+	StealthDisadvantage bool
+}
+
+type EquipmentSpec struct {
+	Slot    string
+	Armor   *ArmorSpec
+	ACBonus int
+}
+
+type ToolSpec struct {
+	Actions []string
+}
+
+type ConsumeTrigger string
+
+const (
+	ConsumeOnUse  ConsumeTrigger = "on_use"
+	ConsumeOnShot ConsumeTrigger = "on_shot"
+)
+
+type HealingSpec struct {
+	Dice  Dice
+	Bonus int
+}
+
+type ConsumableSpec struct {
+	Trigger ConsumeTrigger
+	Healing *HealingSpec
+}
+
+// Дальности в футах взяты из SRD 5.1. Их перевод в игровые зоны пока не задан.
+var itemDefs = map[string]ItemDef{
+	"scale_mail": {
+		Name: "Чешуйчатый доспех",
+		Equipment: &EquipmentSpec{Slot: "body", Armor: &ArmorSpec{
+			Category: ArmorMedium, BaseAC: 14, StealthDisadvantage: true,
+		}},
+	},
+	"spear": {
+		Name:      "Копьё",
+		Equipment: &EquipmentSpec{Slot: "main_hand"},
+		Weapon: &WeaponSpec{
+			Damage: Dice{Count: 1, Sides: 6}, DamageType: "piercing", Hands: 1, Melee: true,
+			TwoHandedDamage: &Dice{Count: 1, Sides: 8},
+			Range:           &WeaponRange{NormalFeet: 20, LongFeet: 60},
+			AttackStats:     []string{"strength"},
+		},
+	},
+	"leather_armor": {
+		Name: "Кожаный доспех",
+		Equipment: &EquipmentSpec{Slot: "body", Armor: &ArmorSpec{
+			Category: ArmorLight, BaseAC: 11,
+		}},
+	},
+	"longbow": {
+		Name:      "Длинный лук",
+		Equipment: &EquipmentSpec{Slot: "main_hand"},
+		Weapon: &WeaponSpec{
+			Damage: Dice{Count: 1, Sides: 8}, DamageType: "piercing", Hands: 2,
+			Range:        &WeaponRange{NormalFeet: 150, LongFeet: 600},
+			AttackStats:  []string{"dexterity"},
+			AmmunitionID: "arrow",
+		},
+	},
+	"arrow": {
+		Name:       "Стрелы",
+		Consumable: &ConsumableSpec{Trigger: ConsumeOnShot},
+	},
+	"quiver": {Name: "Колчан"},
+	"shortsword": {
+		Name:      "Короткий меч",
+		Equipment: &EquipmentSpec{Slot: "main_hand"},
+		Weapon: &WeaponSpec{
+			Damage: Dice{Count: 1, Sides: 6}, DamageType: "piercing", Hands: 1, Melee: true,
+			AttackStats: []string{"strength", "dexterity"},
+		},
+	},
+	"common_clothes": {
+		Name: "Обычная одежда",
+		Equipment: &EquipmentSpec{Slot: "body", Armor: &ArmorSpec{
+			Category: ArmorNone, BaseAC: 10,
+		}},
+	},
+	"quarterstaff": {
+		Name:      "Боевой посох",
+		Equipment: &EquipmentSpec{Slot: "main_hand"},
+		Weapon: &WeaponSpec{
+			Damage: Dice{Count: 1, Sides: 6}, DamageType: "bludgeoning", Hands: 1, Melee: true,
+			TwoHandedDamage: &Dice{Count: 1, Sides: 8},
+			AttackStats:     []string{"strength"},
+		},
+	},
+	"shield": {
+		Name:      "Щит",
+		Equipment: &EquipmentSpec{Slot: "off_hand", ACBonus: 2},
+	},
+	"thieves_tools": {
+		Name: "Воровские инструменты",
+		Tool: &ToolSpec{Actions: []string{"pick_lock", "disarm_trap"}},
+	},
+	"healing_potion": {
+		Name: "Зелье лечения",
+		Consumable: &ConsumableSpec{
+			Trigger: ConsumeOnUse,
+			Healing: &HealingSpec{Dice: Dice{Count: 2, Sides: 4}, Bonus: 2},
+		},
+	},
+}
+
+// LookupItem возвращает определение предмета. Свойства справочника используются как данные только для чтения.
+func LookupItem(id string) (ItemDef, bool) {
+	def, ok := itemDefs[id]
+	if ok {
+		def.ID = id
+	}
+	return def, ok
+}
+
 // --- РАСЧЁТ БОЕВЫХ ПАРАМЕТРОВ ПЕРСОНАЖА ---
 
 // MaxHP рассчитывает максимум хитов: 1-й уровень = кость хитов + мод. Телосложения,

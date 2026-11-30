@@ -18,21 +18,27 @@ type StartingGear struct {
 }
 
 type starterItem struct {
-	id, slot string
+	id       string
 	quantity int
+	equipped bool
 }
 
 var starterItems = map[string][]starterItem{
-	ClassFighter: {{"scale_mail", "body", 1}, {"spear", "main_hand", 1}},
-	ClassRanger:  {{"leather_armor", "body", 1}, {"longbow", "main_hand", 1}, {"quiver", "", 1}, {"arrow", "", 20}, {"shortsword", "", 1}},
-	ClassMystic:  {{"common_clothes", "body", 1}, {"quarterstaff", "main_hand", 1}},
-}
-
-var itemNames = map[string]string{
-	"scale_mail": "Чешуйчатый доспех", "spear": "Копьё",
-	"leather_armor": "Кожаный доспех", "longbow": "Длинный лук",
-	"arrow": "Стрелы", "quiver": "Колчан", "shortsword": "Короткий меч",
-	"common_clothes": "Обычная одежда", "quarterstaff": "Боевой посох",
+	ClassFighter: {
+		{id: "scale_mail", quantity: 1, equipped: true},
+		{id: "spear", quantity: 1, equipped: true},
+	},
+	ClassRanger: {
+		{id: "leather_armor", quantity: 1, equipped: true},
+		{id: "longbow", quantity: 1, equipped: true},
+		{id: "quiver", quantity: 1},
+		{id: "arrow", quantity: 20},
+		{id: "shortsword", quantity: 1},
+	},
+	ClassMystic: {
+		{id: "common_clothes", quantity: 1, equipped: true},
+		{id: "quarterstaff", quantity: 1, equipped: true},
+	},
 }
 
 func newStartingGear(classID string) StartingGear {
@@ -40,8 +46,8 @@ func newStartingGear(classID string) StartingGear {
 	for _, item := range starterItems[classID] {
 		id := uuid.New()
 		gear.Inventory = append(gear.Inventory, ItemInstance{InstanceID: id, ItemDefID: item.id, Quantity: item.quantity})
-		if item.slot != "" {
-			gear.Equipment[item.slot] = id
+		if def, ok := LookupItem(item.id); item.equipped && ok && def.Equipment != nil {
+			gear.Equipment[def.Equipment.Slot] = id
 		}
 	}
 	return gear
@@ -54,9 +60,9 @@ type ItemDisplay struct {
 }
 
 func displayItem(id string, quantity int) ItemDisplay {
-	name := itemNames[id]
-	if name == "" {
-		name = strings.TrimPrefix(id, "legacy:")
+	name := strings.TrimPrefix(id, "legacy:")
+	if def, ok := LookupItem(id); ok {
+		name = def.Name
 	}
 	return ItemDisplay{ID: id, Name: name, Quantity: quantity}
 }
