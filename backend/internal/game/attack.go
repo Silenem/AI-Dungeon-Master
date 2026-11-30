@@ -8,6 +8,8 @@ import (
 	"github.com/google/uuid"
 )
 
+const mysticProficiencyBonus = 2 // Levels 1 and 2 use the same bonus.
+
 type AttackArgs struct {
 	Kind             string `json:"kind"`
 	TargetID         string `json:"target_id"`
@@ -174,12 +176,15 @@ func (r Resolver) magicAttack(s *State, args AttackArgs, target vitals, distance
 		return Rejected("spell_unavailable", "Магическая атака недоступна герою, цели или текущей дистанции.")
 	}
 	bonus := s.Hero.Attributes.Modifier(s.Hero.Willpower)
+	attackModifiers := []Modifier{{SourceID: "willpower", Value: bonus}}
+	if spell.mysticSpell {
+		attackModifiers = append(attackModifiers, Modifier{SourceID: "proficiency", Value: mysticProficiencyBonus})
+	}
 	var damageModifiers []Modifier
 	if spell.Bonus != 0 {
 		damageModifiers = []Modifier{{SourceID: "spell", Value: spell.Bonus}}
 	}
-	result := r.resolveAttack(target, "willpower", []Modifier{{SourceID: "willpower", Value: bonus}},
-		damageModifiers, spell.Dice, spell.DamageType, false)
+	result := r.resolveAttack(target, "willpower", attackModifiers, damageModifiers, spell.Dice, spell.DamageType, false)
 	s.spendSlot(slot, &result)
 	return result
 }
@@ -230,6 +235,19 @@ func (r Resolver) CastSpell(s *State, args CastSpellArgs) Result {
 
 func (r Resolver) spell(s *State, id string) (SpellRule, int, bool) {
 	spell, ok := r.Rules.Spells[id]
+	if !ok && s.Hero.ClassID == items.ClassMystic && s.Hero.Level <= items.MaxCharacterLevel {
+		spell, ok = mysticSpells[id]
+		if ok {
+			spell.mysticSpell = true
+			will := s.Hero.Attributes.Modifier(s.Hero.Willpower)
+			switch spell.Kind {
+			case "heal":
+				spell.Bonus = will
+			case "save":
+				spell.SaveDC = 8 + mysticProficiencyBonus + will
+			}
+		}
+	}
 	if !ok || !ValidID(id) || !slices.Contains(s.Hero.KnownSpells, id) || spell.Level < 0 || spell.Level > 9 {
 		return SpellRule{}, 0, false
 	}

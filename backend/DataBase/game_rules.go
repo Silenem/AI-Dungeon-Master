@@ -353,10 +353,18 @@ func (c *Character) CanWearArmor(armor ArmorType) bool {
 // MaxSpellSlots возвращает количество ячеек заклинаний 1-го круга (для Мистика).
 func (c *Character) MaxSpellSlots() int {
 	rule, ok := ClassRules[c.ClassID]
-	if !ok || !rule.IsSpellcaster {
+	if !ok || !rule.IsSpellcaster || c.Level < 1 {
 		return 0
 	}
-	return 1 + int(c.Level) // На 1 уровне: 2 ячейки, далее +1 за уровень
+	// Ячейки первого круга по таблице 2014. В v0 доступны 1-й и 2-й уровни.
+	switch c.Level {
+	case 1:
+		return 2
+	case 2:
+		return 3
+	default:
+		return 4
+	}
 }
 
 // --- БРОСКИ КУБИКОВ, ПРОВЕРКИ И УРОН ---

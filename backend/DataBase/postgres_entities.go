@@ -16,6 +16,8 @@ const (
 	ClassRanger  = "ranger"  // Следопыт
 	ClassMystic  = "mystic"  // Мистик
 
+	MaxCharacterLevel int16 = 2
+
 	SubclassGuardian = "guardian" // Страж (Боец)
 	SubclassSlayer   = "slayer"   // Убийца (Боец)
 	SubclassRogue    = "rogue"    // Вор (Следопыт)
@@ -163,7 +165,7 @@ func (c *Character) ValidateStats() error {
 }
 
 func (c *Character) LevelUp() error {
-	if c.Level >= 20 {
+	if c.Level >= MaxCharacterLevel {
 		return errors.New("character already at max level")
 	}
 	c.Level++
@@ -171,6 +173,9 @@ func (c *Character) LevelUp() error {
 }
 
 func (c *Character) SetSubclass(subclassID string) error {
+	if c.Level <= MaxCharacterLevel {
+		return errors.New("subclasses are unavailable in v0")
+	}
 	allowed, ok := allowedSubclasses[c.ClassID]
 	if !ok {
 		return fmt.Errorf("unknown class_id: %s", c.ClassID)

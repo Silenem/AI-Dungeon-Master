@@ -53,6 +53,7 @@ type SpellRule struct {
 	SaveDC      int
 	HalfOnSave  bool
 	Effect      *EffectRule
+	mysticSpell bool
 }
 
 type EffectRule struct {

@@ -126,7 +126,7 @@ func LoadState(heroID uuid.UUID, snapshot domain.Snapshot) (*State, error) {
 	}
 	state := &State{
 		HeroID: heroID.String(), Mode: snapshot.Mode, ZeroHPMode: rules.ZeroHPMode(snapshot.ZeroHPMode),
-		Hero:  Hero{Equipment: make(map[string]uuid.UUID), SpellSlots: make(map[int]int)},
+		Hero:  Hero{Equipment: make(map[string]uuid.UUID)},
 		World: World{Facts: make(map[string]bool)},
 	}
 	if state.ZeroHPMode == "" {
@@ -141,6 +141,7 @@ func LoadState(heroID uuid.UUID, snapshot domain.Snapshot) (*State, error) {
 	if _, ok := rules.ClassRules[state.Hero.ClassID]; !ok || state.Hero.Level < 1 {
 		return nil, errors.New("snapshot hero does not have a supported class and level")
 	}
+	state.Hero.initializeMagic()
 	if state.Hero.Equipment == nil {
 		state.Hero.Equipment = make(map[string]uuid.UUID)
 	}

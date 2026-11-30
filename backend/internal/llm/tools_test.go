@@ -106,6 +106,86 @@ func TestAttackAtRangeAndWithSpell(t *testing.T) {
 	})
 }
 
+func TestMysticV0Spells(t *testing.T) {
+	mystic, err := items.NewCharacter(uuid.New(), "Маг", items.ClassMystic, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slots := mystic.MaxSpellSlots(); slots != 2 {
+		t.Fatalf("level 1 has %d slots, want 2", slots)
+	}
+	if err := mystic.LevelUp(); err != nil {
+		t.Fatal(err)
+	}
+	if slots := mystic.MaxSpellSlots(); slots != 3 {
+		t.Fatalf("level 2 has %d slots, want 3", slots)
+	}
+	if err := mystic.LevelUp(); err == nil || mystic.Level != 2 {
+		t.Fatal("v0 progression must stop at level 2")
+	}
+	if err := mystic.SetSubclass(items.SubclassWizard); err == nil || mystic.SubclassID != nil {
+		t.Fatal("v0 should not open a subclass")
+	}
+
+	session, _, _ := fixture(t, true)
+	state, err := game.LoadState(session.CharacterID, session.State)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.Hero = game.Hero{ClassID: mystic.ClassID, Attributes: mystic.Stats, Level: mystic.Level, HP: 2}
+	state.World.Actors["guard"].Dexterity = 12
+	session.State, err = state.SaveInto(session.State)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type cast struct {
+		name, spell, outcome string
+		rolls                []int
+		change               int
+		remaining            int
+	}
+	cases := []cast{
+		{"cast_spell", "cure_wounds", "cast", []int{4}, 6, 2},
+		{"cast_spell", "burning_hands", "cast", []int{11, 3, 4, 2}, -4, 1},
+		{"attack", "ice_shard", "hit", []int{12, 4, 3}, -7, 0},
+		{"attack", "fire_bolt", "hit", []int{12, 2}, -2, 0},
+		{"attack", "ray_of_frost", "hit", []int{12, 1}, -1, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.spell, func(t *testing.T) {
+			args := fmt.Sprintf(`{"kind":"magic","source_id":%q,"target_id":"guard"}`, tc.spell)
+			if tc.name == "cast_spell" {
+				target := "guard"
+				if tc.spell == "cure_wounds" {
+					target = session.CharacterID.String()
+				}
+				args = fmt.Sprintf(`{"spell_id":%q,"target_ids":[%q]}`, tc.spell, target)
+			}
+			session.State.Combat.ActionAvailable = true
+			resolver := game.Resolver{RollDie: dice(t, tc.rolls...)}
+			result, next := executeTool(t, session, reserve(t, session), Tools{resolver}, tc.name, args)
+			session = next
+			saved, err := game.LoadState(next.CharacterID, next.State)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.Outcome != tc.outcome || len(result.Changes) == 0 || result.Changes[0].Amount != tc.change ||
+				len(saved.Hero.KnownSpells) != 5 || saved.Hero.SpellSlots[1] != tc.remaining {
+				t.Fatalf("unexpected spell result or slots: %+v, %+v", result, saved.Hero.SpellSlots)
+			}
+		})
+	}
+
+	session.State.Combat.ActionAvailable = true
+	req := reserve(t, session)
+	result, next, err := (Tools{game.Resolver{RollDie: dice(t)}}).execute(session, req, ToolCall{
+		Function: FunctionCall{"attack", json.RawMessage(`{"kind":"magic","source_id":"ice_shard","target_id":"guard"}`)},
+	})
+	if err != nil || next != nil || result.Reason != "spell_unavailable" {
+		t.Fatalf("exhausted slot should stay exhausted: %+v, %v", result, err)
+	}
+}
+
 func TestResolveNonAttackActions(t *testing.T) {
 	session, spear, potion := fixture(t, false)
 	actionRules := game.Rules{
