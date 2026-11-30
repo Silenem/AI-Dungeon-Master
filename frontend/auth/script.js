@@ -73,7 +73,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
   switchModeBtn.addEventListener('click', () => toggleAuthMode());
   headerAuthBtn.addEventListener('click', () => toggleAuthMode(true));
-  if (new URLSearchParams(window.location.search).get('mode') === 'login') {
+  const params = new URLSearchParams(window.location.search);
+  if (params.get('mode') === 'login') {
     toggleAuthMode(true);
   }
 
@@ -96,8 +97,8 @@ document.addEventListener('DOMContentLoaded', () => {
       showStatus('Введите корректный адрес электронной почты.', true);
       return;
     }
-    if (password.length < 8) {
-      showStatus('Пароль должен содержать не менее 8 символов.', true);
+    if ([...password].length < 8 || new TextEncoder().encode(password).length > 72) {
+      showStatus('Пароль должен содержать не менее 8 символов и занимать не более 72 байт.', true);
       return;
     }
 
@@ -107,7 +108,7 @@ document.addEventListener('DOMContentLoaded', () => {
     try {
       await authenticateUser({ username, email, password }, isLoginMode);
       if (isLoginMode) {
-        window.location.assign('/');
+        window.location.replace(returnPath(params.get('next')));
         return;
       }
       toggleAuthMode(true);
@@ -128,3 +129,16 @@ document.addEventListener('DOMContentLoaded', () => {
     apiStatus.hidden = false;
   }
 });
+
+function returnPath(value) {
+  if (!value?.startsWith('/') || value.startsWith('//') || value.includes('\\')) return '/';
+  try {
+    const url = new URL(value, window.location.origin);
+    if (url.origin === window.location.origin && !/^\/auth(?:\/|$)/i.test(url.pathname)) {
+      return url.pathname + url.search + url.hash;
+    }
+  } catch {
+    // Некорректный адрес возврата ведёт к профилю.
+  }
+  return '/';
+}

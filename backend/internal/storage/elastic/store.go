@@ -11,6 +11,7 @@ import (
 
 	"github.com/elastic/go-elasticsearch/v8"
 	"github.com/elastic/go-elasticsearch/v8/esapi"
+	"github.com/google/uuid"
 )
 
 const IndexName = "adventure-memory"
@@ -19,7 +20,7 @@ type SearchStore interface {
 	EnsureIndex(ctx context.Context) error
 	IndexFragment(ctx context.Context, fragment *domain.MemoryFragment) error
 	UpdateLinks(ctx context.Context, fragment *domain.MemoryFragment) error
-	SearchMemory(ctx context.Context, sessionID, query string, limit int) ([]*domain.MemoryFragment, error)
+	SearchMemory(ctx context.Context, sessionID uuid.UUID, query string, limit int) ([]*domain.MemoryFragment, error)
 }
 
 type elasticStore struct {
@@ -36,7 +37,7 @@ func NewElasticStore(addresses []string) (SearchStore, error) {
 }
 
 func (s *elasticStore) EnsureIndex(ctx context.Context) error {
-	res, err := s.client.Indices.Exists([]string{IndexName})
+	res, err := s.client.Indices.Exists([]string{IndexName}, s.client.Indices.Exists.WithContext(ctx))
 	if err != nil {
 		return err
 	}
@@ -44,6 +45,9 @@ func (s *elasticStore) EnsureIndex(ctx context.Context) error {
 
 	if res.StatusCode == 200 {
 		return nil // Индекс уже есть
+	}
+	if res.StatusCode != 404 {
+		return fmt.Errorf("failed to check memory index: HTTP %d", res.StatusCode)
 	}
 
 	mapping := `{
@@ -92,7 +96,7 @@ func (s *elasticStore) IndexFragment(ctx context.Context, fragment *domain.Memor
 		Index:      IndexName,
 		DocumentID: fragment.ID,
 		Body:       bytes.NewReader(data),
-		Refresh:    "true", 
+		Refresh:    "wait_for",
 	}
 
 	res, err := req.Do(ctx, s.client)
@@ -115,41 +119,47 @@ func (s *elasticStore) UpdateLinks(ctx context.Context, fragment *domain.MemoryF
 			"related_ids": fragment.RelatedIDs,
 		},
 	}
-	data, _ := json.Marshal(updateBody)
+	data, err := json.Marshal(updateBody)
+	if err != nil {
+		return err
+	}
 
 	req := esapi.UpdateRequest{
 		Index:      IndexName,
 		DocumentID: fragment.ID,
 		Body:       bytes.NewReader(data),
+		Refresh:    "wait_for",
 	}
 	res, err := req.Do(ctx, s.client)
 	if err != nil {
 		return err
 	}
 	defer res.Body.Close()
+	if res.IsError() {
+		return fmt.Errorf("error updating fragment links: HTTP %d", res.StatusCode)
+	}
 	return nil
 }
 
-func (s *elasticStore) SearchMemory(ctx context.Context, sessionID, query string, limit int) ([]*domain.MemoryFragment, error) {
-	// Используем filter для session_id, чтобы поиск шел строго внутри сессии
-	queryBody := fmt.Sprintf(`{
-		"query": {
-			"bool": {
-				"filter": [
-					{"term": {"session_id": "%s"}}
-				],
-				"must": [
-					{"match": {"summary": "%s"}}
-				]
-			}
-		},
-		"size": %d
-	}`, sessionID, query, limit)
+func (s *elasticStore) SearchMemory(ctx context.Context, sessionID uuid.UUID, query string, limit int) ([]*domain.MemoryFragment, error) {
+	if sessionID == uuid.Nil || limit < 1 || limit > 100 {
+		return nil, fmt.Errorf("memory search needs a session UUID and a limit between 1 and 100")
+	}
+	queryBody, err := json.Marshal(map[string]any{
+		"size": limit,
+		"query": map[string]any{"bool": map[string]any{
+			"filter": map[string]any{"term": map[string]any{"session_id": sessionID}},
+			"must":   map[string]any{"match": map[string]any{"summary": query}},
+		}},
+	})
+	if err != nil {
+		return nil, err
+	}
 
 	res, err := s.client.Search(
 		s.client.Search.WithContext(ctx),
 		s.client.Search.WithIndex(IndexName),
-		s.client.Search.WithBody(strings.NewReader(queryBody)),
+		s.client.Search.WithBody(bytes.NewReader(queryBody)),
 	)
 	if err != nil {
 		return nil, err
@@ -160,19 +170,28 @@ func (s *elasticStore) SearchMemory(ctx context.Context, sessionID, query string
 		return nil, fmt.Errorf("search error: %s", res.String())
 	}
 
-	var result map[string]interface{}
+	var result struct {
+		Hits *struct {
+			Hits []struct {
+				ID     string                 `json:"_id"`
+				Source *domain.MemoryFragment `json:"_source"`
+			} `json:"hits"`
+		} `json:"hits"`
+	}
 	if err := json.NewDecoder(res.Body).Decode(&result); err != nil {
 		return nil, err
 	}
 
-	var fragments []*domain.MemoryFragment
-	hits := result["hits"].(map[string]interface{})["hits"].([]interface{})
-	for _, hit := range hits {
-		source := hit.(map[string]interface{})["_source"]
-		sourceData, _ := json.Marshal(source)
-		var frag domain.MemoryFragment
-		json.Unmarshal(sourceData, &frag)
-		fragments = append(fragments, &frag)
+	if result.Hits == nil {
+		return nil, fmt.Errorf("memory search response did not contain hits")
+	}
+	fragments := make([]*domain.MemoryFragment, 0, len(result.Hits.Hits))
+	for _, hit := range result.Hits.Hits {
+		if hit.Source == nil || hit.Source.SessionID != sessionID {
+			return nil, fmt.Errorf("invalid memory fragment in search results")
+		}
+		hit.Source.ID = hit.ID
+		fragments = append(fragments, hit.Source)
 	}
 
 	return fragments, nil

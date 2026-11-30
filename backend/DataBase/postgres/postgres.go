@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -14,6 +15,7 @@ import (
 )
 
 var ErrNotFound = errors.New("record not found")
+var ErrStaleRevision = errors.New("session revision did not advance")
 
 type Storage struct {
 	pool *pgxpool.Pool
@@ -34,8 +36,10 @@ func New(ctx context.Context, dsn string) (*Storage, error) {
 		return nil, fmt.Errorf("ping postgres: %w", err)
 	}
 
-	return &Storage{pool: pool}, nil
+	return FromPool(pool), nil
 }
+
+func FromPool(pool *pgxpool.Pool) *Storage { return &Storage{pool: pool} }
 
 func (s *Storage) Close() {
 	s.pool.Close()
@@ -83,19 +87,14 @@ func (s *Storage) CreateCharacter(ctx context.Context, c *domain.Character) erro
 		INSERT INTO characters (
 			id, user_id, name, class_id, subclass_id, level,
 			strength, dexterity, willpower, constitution,
-			starting_gear, ruleset_version
+			starting_gear, ruleset_version, backstory
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`
-
-	gear := c.StartingGear
-	if len(gear) == 0 {
-		gear = json.RawMessage("[]")
-	}
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`
 
 	_, err := s.pool.Exec(ctx, query,
 		c.ID, c.UserID, c.Name, c.ClassID, c.SubclassID, c.Level,
 		c.Stats.Strength, c.Stats.Dexterity, c.Stats.Willpower, c.Stats.Constitution,
-		gear, c.RulesetVersion,
+		c.StartingGear, c.RulesetVersion, c.Backstory,
 	)
 	if err != nil {
 		return fmt.Errorf("create character: %w", err)
@@ -103,20 +102,19 @@ func (s *Storage) CreateCharacter(ctx context.Context, c *domain.Character) erro
 	return nil
 }
 
-func (s *Storage) GetCharacterByID(ctx context.Context, id uuid.UUID) (*domain.Character, error) {
-	const query = `
+const selectCharacter = `
 		SELECT
 			id, user_id, name, class_id, subclass_id, level,
 			strength, dexterity, willpower, constitution,
-			starting_gear, ruleset_version
-		FROM characters
-		WHERE id = $1`
+			starting_gear, ruleset_version, backstory
+		FROM characters`
 
+func scanCharacter(row pgx.Row) (*domain.Character, error) {
 	var c domain.Character
-	err := s.pool.QueryRow(ctx, query, id).Scan(
+	err := row.Scan(
 		&c.ID, &c.UserID, &c.Name, &c.ClassID, &c.SubclassID, &c.Level,
 		&c.Stats.Strength, &c.Stats.Dexterity, &c.Stats.Willpower, &c.Stats.Constitution,
-		&c.StartingGear, &c.RulesetVersion,
+		&c.StartingGear, &c.RulesetVersion, &c.Backstory,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
@@ -125,6 +123,31 @@ func (s *Storage) GetCharacterByID(ctx context.Context, id uuid.UUID) (*domain.C
 		return nil, fmt.Errorf("get character by id: %w", err)
 	}
 	return &c, nil
+}
+
+func (s *Storage) GetCharacterByID(ctx context.Context, id uuid.UUID) (*domain.Character, error) {
+	return scanCharacter(s.pool.QueryRow(ctx, selectCharacter+" WHERE id = $1", id))
+}
+
+func (s *Storage) GetCharacterForUser(ctx context.Context, userID, id uuid.UUID) (*domain.Character, error) {
+	return scanCharacter(s.pool.QueryRow(ctx, selectCharacter+" WHERE id = $1 AND user_id = $2", id, userID))
+}
+
+func (s *Storage) ListCharactersForUser(ctx context.Context, userID uuid.UUID) ([]*domain.Character, error) {
+	rows, err := s.pool.Query(ctx, selectCharacter+" WHERE user_id = $1 ORDER BY name, id", userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make([]*domain.Character, 0)
+	for rows.Next() {
+		character, err := scanCharacter(rows)
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, character)
+	}
+	return result, rows.Err()
 }
 
 // --- SESSIONS & MEMORY OUTBOX ---
@@ -154,14 +177,22 @@ func (s *Storage) SaveSessionWithOutbox(ctx context.Context, sess *domain.Sessio
 			revision = EXCLUDED.revision,
 			memory_queued_through_turn = EXCLUDED.memory_queued_through_turn,
 			state = EXCLUDED.state
-		WHERE sessions.revision <= EXCLUDED.revision`
+		WHERE sessions.revision < EXCLUDED.revision
+		  AND sessions.memory_queued_through_turn <= EXCLUDED.memory_queued_through_turn
+		  AND sessions.character_id = EXCLUDED.character_id
+		  AND sessions.scenario_id = EXCLUDED.scenario_id
+		  AND sessions.scenario_version = EXCLUDED.scenario_version
+		  AND sessions.ruleset_version = EXCLUDED.ruleset_version`
 
-	_, err = tx.Exec(ctx, upsertSession,
+	updated, err := tx.Exec(ctx, upsertSession,
 		sess.ID, sess.CharacterID, sess.ScenarioID, sess.ScenarioVersion, sess.RulesetVersion,
 		sess.Status, sess.LastPlayedAt, sess.Revision, sess.MemoryQueuedThroughTurn, stateJSON,
 	)
 	if err != nil {
 		return fmt.Errorf("upsert session: %w", err)
+	}
+	if updated.RowsAffected() == 0 {
+		return ErrStaleRevision
 	}
 
 	const insertOutbox = `
@@ -170,6 +201,10 @@ func (s *Storage) SaveSessionWithOutbox(ctx context.Context, sess *domain.Sessio
 		ON CONFLICT (session_id, turn_no) DO NOTHING`
 
 	for _, entry := range entries {
+		if entry.SessionID != sess.ID || entry.TurnNo != entry.Payload.TurnNo ||
+			entry.TurnNo <= 0 || entry.TurnNo > sess.MemoryQueuedThroughTurn {
+			return fmt.Errorf("outbox turn %d does not belong to the saved snapshot", entry.TurnNo)
+		}
 		payloadJSON, err := json.Marshal(entry.Payload)
 		if err != nil {
 			return fmt.Errorf("marshal outbox payload (turn %d): %w", entry.TurnNo, err)
@@ -190,19 +225,28 @@ func (s *Storage) SaveSessionWithOutbox(ctx context.Context, sess *domain.Sessio
 }
 
 func (s *Storage) GetSessionByID(ctx context.Context, id uuid.UUID) (*domain.Session, error) {
+	return s.readSession(ctx, " WHERE id = $1", id)
+}
+
+func (s *Storage) GetSessionForUser(ctx context.Context, userID, id uuid.UUID) (*domain.Session, error) {
+	return s.readSession(ctx, ` WHERE id = $1 AND EXISTS (
+		SELECT 1 FROM characters WHERE id = sessions.character_id AND user_id = $2
+	)`, id, userID)
+}
+
+func (s *Storage) readSession(ctx context.Context, condition string, args ...any) (*domain.Session, error) {
 	const query = `
 		SELECT
 			id, character_id, scenario_id, scenario_version, ruleset_version,
 			status, last_played_at, revision, memory_queued_through_turn, state
-		FROM sessions
-		WHERE id = $1`
+		FROM sessions`
 
 	var (
 		sess      domain.Session
 		stateJSON []byte
 	)
 
-	err := s.pool.QueryRow(ctx, query, id).Scan(
+	err := s.pool.QueryRow(ctx, query+condition, args...).Scan(
 		&sess.ID, &sess.CharacterID, &sess.ScenarioID, &sess.ScenarioVersion, &sess.RulesetVersion,
 		&sess.Status, &sess.LastPlayedAt, &sess.Revision, &sess.MemoryQueuedThroughTurn, &stateJSON,
 	)
@@ -217,6 +261,36 @@ func (s *Storage) GetSessionByID(ctx context.Context, id uuid.UUID) (*domain.Ses
 		return nil, fmt.Errorf("unmarshal session state: %w", err)
 	}
 	return &sess, nil
+}
+
+type SessionSummary struct {
+	ID            uuid.UUID `json:"id"`
+	CharacterID   uuid.UUID `json:"character_id"`
+	CharacterName string    `json:"character_name"`
+	ScenarioID    string    `json:"scenario_id"`
+	Status        string    `json:"status"`
+	LastPlayedAt  time.Time `json:"last_played_at"`
+}
+
+func (s *Storage) ListSessionsForUser(ctx context.Context, userID uuid.UUID) ([]SessionSummary, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT s.id, c.id, c.name, s.scenario_id, s.status, s.last_played_at
+		FROM sessions s JOIN characters c ON c.id = s.character_id
+		WHERE c.user_id = $1 ORDER BY s.last_played_at DESC, s.id
+	`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make([]SessionSummary, 0)
+	for rows.Next() {
+		var item SessionSummary
+		if err := rows.Scan(&item.ID, &item.CharacterID, &item.CharacterName, &item.ScenarioID, &item.Status, &item.LastPlayedAt); err != nil {
+			return nil, err
+		}
+		result = append(result, item)
+	}
+	return result, rows.Err()
 }
 
 func (s *Storage) FetchPendingOutbox(ctx context.Context, limit int) ([]domain.MemoryOutboxEntry, error) {

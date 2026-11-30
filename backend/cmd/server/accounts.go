@@ -10,6 +10,7 @@ import (
 	"mime"
 	"net/http"
 	"net/mail"
+	"net/url"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -111,25 +112,38 @@ func (a *accountAPI) login(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (a *accountAPI) profile(w http.ResponseWriter, r *http.Request) {
+func (a *accountAPI) requireUser(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
 	cookie, err := r.Cookie(sessionCookie)
 	if err != nil {
 		writeError(w, http.StatusUnauthorized, "Требуется вход.")
-		return
+		return uuid.Nil, false
 	}
 	userID, err := a.cache.Get(r.Context(), sessionKey(cookie.Value)).Result()
 	if errors.Is(err, redis.Nil) {
 		a.setCookie(w, "", -1)
 		writeError(w, http.StatusUnauthorized, "Сессия истекла.")
-		return
+		return uuid.Nil, false
 	}
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "Не удалось проверить сессию.")
+		return uuid.Nil, false
+	}
+	id, err := uuid.Parse(userID)
+	if err != nil {
+		a.setCookie(w, "", -1)
+		writeError(w, http.StatusUnauthorized, "Сессия недействительна.")
+		return uuid.Nil, false
+	}
+	return id, true
+}
+
+func (a *accountAPI) profile(w http.ResponseWriter, r *http.Request) {
+	userID, ok := a.requireUser(w, r)
+	if !ok {
 		return
 	}
-
 	var profile accountProfile
-	err = a.db.QueryRow(r.Context(), `
+	err := a.db.QueryRow(r.Context(), `
 		SELECT id::text, email, nickname, avatar_url FROM users WHERE id = $1::uuid
 	`, userID).Scan(&profile.ID, &profile.Email, &profile.Nickname, &profile.AvatarURL)
 	switch {
@@ -138,6 +152,51 @@ func (a *accountAPI) profile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "Требуется вход.")
 	case err != nil:
 		writeError(w, http.StatusServiceUnavailable, "Не удалось загрузить профиль.")
+	default:
+		writeJSON(w, http.StatusOK, profile)
+	}
+}
+
+func (a *accountAPI) updateProfile(w http.ResponseWriter, r *http.Request) {
+	userID, ok := a.requireUser(w, r)
+	if !ok {
+		return
+	}
+	var input struct {
+		Nickname  string  `json:"nickname"`
+		AvatarURL *string `json:"avatar_url"`
+	}
+	if !readJSON(w, r, &input) {
+		return
+	}
+	nickname := strings.TrimSpace(input.Nickname)
+	if n := utf8.RuneCountInString(nickname); n < 2 || n > 40 || strings.ContainsRune(nickname, 0) {
+		writeError(w, http.StatusBadRequest, "Имя должно содержать от 2 до 40 символов.")
+		return
+	}
+	var avatar *string
+	if input.AvatarURL != nil {
+		value := strings.TrimSpace(*input.AvatarURL)
+		if value != "" {
+			parsed, err := url.Parse(value)
+			if err != nil || parsed.Scheme != "https" || parsed.Hostname() == "" || parsed.User != nil || len(value) > 2048 {
+				writeError(w, http.StatusBadRequest, "Укажите HTTPS-адрес изображения.")
+				return
+			}
+			avatar = &value
+		}
+	}
+	var profile accountProfile
+	err := a.db.QueryRow(r.Context(), `
+		UPDATE users SET nickname = $2, avatar_url = CASE WHEN $4 THEN $3::text ELSE avatar_url END WHERE id = $1
+		RETURNING id::text, email, nickname, avatar_url
+	`, userID, nickname, avatar, input.AvatarURL != nil).Scan(&profile.ID, &profile.Email, &profile.Nickname, &profile.AvatarURL)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		a.setCookie(w, "", -1)
+		writeError(w, http.StatusUnauthorized, "Требуется вход.")
+	case err != nil:
+		writeError(w, http.StatusServiceUnavailable, "Не удалось сохранить профиль.")
 	default:
 		writeJSON(w, http.StatusOK, profile)
 	}
@@ -169,17 +228,7 @@ func sessionKey(token string) string {
 
 func readCredentials(w http.ResponseWriter, r *http.Request) (credentials, bool) {
 	var input credentials
-	mediaType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if mediaType != "application/json" {
-		writeError(w, http.StatusUnsupportedMediaType, "Ожидается JSON.")
-		return input, false
-	}
-	body := http.MaxBytesReader(w, r.Body, 8192)
-	defer body.Close()
-	decoder := json.NewDecoder(body)
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&input); err != nil || decoder.Decode(new(any)) != io.EOF {
-		writeError(w, http.StatusBadRequest, "Некорректные данные формы.")
+	if !readJSON(w, r, &input) {
 		return input, false
 	}
 	input.Email = strings.ToLower(strings.TrimSpace(input.Email))
@@ -193,6 +242,23 @@ func readCredentials(w http.ResponseWriter, r *http.Request) (credentials, bool)
 		return input, false
 	}
 	return input, true
+}
+
+func readJSON(w http.ResponseWriter, r *http.Request, value any) bool {
+	mediaType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if mediaType != "application/json" {
+		writeError(w, http.StatusUnsupportedMediaType, "Ожидается JSON.")
+		return false
+	}
+	body := http.MaxBytesReader(w, r.Body, 65536)
+	defer body.Close()
+	decoder := json.NewDecoder(body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(value); err != nil || decoder.Decode(new(any)) != io.EOF {
+		writeError(w, http.StatusBadRequest, "Некорректные данные формы.")
+		return false
+	}
+	return true
 }
 
 func writeError(w http.ResponseWriter, status int, message string) {

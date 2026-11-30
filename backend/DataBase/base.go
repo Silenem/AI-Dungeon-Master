@@ -3,6 +3,7 @@ package domain
 import (
 	"time"
 
+	"github.com/Silenem/AI-Dungeon-Master/backend/internal/domain"
 	"github.com/google/uuid"
 )
 
@@ -13,7 +14,4 @@ type BaseEntity struct {
 }
 
 // VersionedEntity — базовая структура для версионируемых сущностей (сценарии и т.д.).
-type VersionedEntity struct {
-	ID      string `json:"id"`
-	Version int    `json:"version"`
-}
+type VersionedEntity = domain.VersionedEntity

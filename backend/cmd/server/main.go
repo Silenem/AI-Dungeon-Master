@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Silenem/AI-Dungeon-Master/backend/DataBase/postgres"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 )
@@ -41,11 +42,19 @@ func run() error {
 	defer cache.Close()
 
 	app := &accountAPI{db: db, cache: cache, secureCookie: os.Getenv("COOKIE_SECURE") != "false"}
+	gameData := &gameDataAPI{accounts: app, store: postgres.FromPool(db)}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/auth/register", app.register)
 	mux.HandleFunc("POST /api/auth/login", app.login)
 	mux.HandleFunc("DELETE /api/auth/session", app.logout)
 	mux.HandleFunc("GET /api/me", app.profile)
+	mux.HandleFunc("PATCH /api/me", app.updateProfile)
+	mux.HandleFunc("GET /api/classes", gameData.classes)
+	mux.HandleFunc("GET /api/characters", gameData.characters)
+	mux.HandleFunc("POST /api/characters", gameData.createCharacter)
+	mux.HandleFunc("GET /api/characters/{id}", gameData.character)
+	mux.HandleFunc("GET /api/sessions", gameData.sessions)
+	mux.HandleFunc("GET /api/sessions/{id}", gameData.session)
 	mux.HandleFunc("GET /api/healthz", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 		defer cancel()
@@ -58,10 +67,13 @@ func run() error {
 				searchReady = res.StatusCode == http.StatusOK
 			}
 		}
-		var usersTableExists bool
-		dbErr := db.QueryRow(ctx, "SELECT to_regclass('public.users') IS NOT NULL").Scan(&usersTableExists)
+		var schemaReady bool
+		dbErr := db.QueryRow(ctx, `SELECT to_regclass('public.users') IS NOT NULL AND EXISTS (
+			SELECT 1 FROM information_schema.columns
+			WHERE table_schema = 'public' AND table_name = 'characters' AND column_name = 'backstory'
+		)`).Scan(&schemaReady)
 		storage := map[string]bool{
-			"postgres":      dbErr == nil && usersTableExists,
+			"postgres":      dbErr == nil && schemaReady,
 			"redis":         cache.Ping(ctx).Err() == nil,
 			"elasticsearch": searchReady,
 		}

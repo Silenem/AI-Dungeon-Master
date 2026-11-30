@@ -2,7 +2,6 @@ package domain
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -94,14 +93,15 @@ func (a Attributes) Modifier(stat int16) int {
 
 type Character struct {
 	BaseEntity
-	UserID         uuid.UUID       `json:"user_id"`
-	Name           string          `json:"name"`
-	ClassID        string          `json:"class_id"`
-	SubclassID     *string         `json:"subclass_id"`
-	Level          int16           `json:"level"`
-	Stats          Attributes      `json:"stats"`
-	StartingGear   json.RawMessage `json:"starting_gear"` // jsonb
-	RulesetVersion int             `json:"ruleset_version"`
+	UserID         uuid.UUID    `json:"user_id"`
+	Name           string       `json:"name"`
+	Backstory      string       `json:"backstory"`
+	ClassID        string       `json:"class_id"`
+	SubclassID     *string      `json:"subclass_id"`
+	Level          int16        `json:"level"`
+	Stats          Attributes   `json:"stats"`
+	StartingGear   StartingGear `json:"starting_gear"` // jsonb
+	RulesetVersion int          `json:"ruleset_version"`
 }
 
 func NewCharacter(userID uuid.UUID, name, classID string, rulesetVer int) (*Character, error) {
@@ -110,7 +110,7 @@ func NewCharacter(userID uuid.UUID, name, classID string, rulesetVer int) (*Char
 		return nil, errors.New("character name is required")
 	}
 
-	stats, gear, err := defaultClassPreset(classID)
+	stats, err := defaultClassStats(classID)
 	if err != nil {
 		return nil, err
 	}
@@ -125,7 +125,7 @@ func NewCharacter(userID uuid.UUID, name, classID string, rulesetVer int) (*Char
 		ClassID:        classID,
 		Level:          1,
 		Stats:          stats,
-		StartingGear:   gear,
+		StartingGear:   newStartingGear(classID),
 		RulesetVersion: rulesetVer,
 	}
 
@@ -135,20 +135,16 @@ func NewCharacter(userID uuid.UUID, name, classID string, rulesetVer int) (*Char
 	return c, nil
 }
 
-// defaultClassPreset задаёт базу 10, +4 к основной характеристике, +2 к Телосложению и стартовый лут.
-func defaultClassPreset(classID string) (Attributes, json.RawMessage, error) {
+func defaultClassStats(classID string) (Attributes, error) {
 	switch classID {
 	case ClassFighter:
-		return Attributes{Strength: 14, Dexterity: 10, Willpower: 10, Constitution: 12},
-			json.RawMessage(`["Чешуйчатый доспех", "Копьё"]`), nil
+		return Attributes{Strength: 14, Dexterity: 10, Willpower: 10, Constitution: 12}, nil
 	case ClassRanger:
-		return Attributes{Strength: 10, Dexterity: 14, Willpower: 10, Constitution: 12},
-			json.RawMessage(`["Кожаный доспех", "Длинный лук и колчан с 20 стрелами", "Короткий меч"]`), nil
+		return Attributes{Strength: 10, Dexterity: 14, Willpower: 10, Constitution: 12}, nil
 	case ClassMystic:
-		return Attributes{Strength: 10, Dexterity: 10, Willpower: 14, Constitution: 12},
-			json.RawMessage(`["Обычная одежда", "Боевой посох"]`), nil
+		return Attributes{Strength: 10, Dexterity: 10, Willpower: 14, Constitution: 12}, nil
 	default:
-		return Attributes{}, nil, fmt.Errorf("unknown class_id: %s", classID)
+		return Attributes{}, fmt.Errorf("unknown class_id: %s", classID)
 	}
 }
 
@@ -225,6 +221,9 @@ func (s *Session) SyncFromActive(active *ActiveSession) error {
 	if active == nil {
 		return errors.New("active session is nil")
 	}
+	if active.SessionID != s.ID || active.CharacterID != s.CharacterID {
+		return errors.New("active session belongs to a different save")
+	}
 	if active.Revision < s.Revision {
 		return fmt.Errorf("stale revision: active=%d < saved=%d", active.Revision, s.Revision)
 	}
@@ -242,6 +241,9 @@ func (s *Session) AdvanceMemoryQueue(turnNo int64) {
 }
 
 func (s *Session) Finish(status string) {
+	if s.Status != status {
+		s.Revision++
+	}
 	s.Status = status
 	s.LastPlayedAt = time.Now().UTC()
 }

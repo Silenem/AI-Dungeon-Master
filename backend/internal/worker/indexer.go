@@ -2,28 +2,24 @@ package worker
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"time"
 
+	stored "github.com/Silenem/AI-Dungeon-Master/backend/DataBase"
+	"github.com/Silenem/AI-Dungeon-Master/backend/DataBase/postgres"
 	"github.com/Silenem/AI-Dungeon-Master/backend/internal/domain"
 	"github.com/Silenem/AI-Dungeon-Master/backend/internal/storage/elastic"
+	"github.com/google/uuid"
 )
 
-// OutboxTask — задача из очереди memory_outbox.
-// Связывает идентификатор сессии и сам ход.
-type OutboxTask struct {
-	SessionID string
-	Turn      *domain.Turn
+type OutboxRepository interface {
+	FetchPendingOutbox(ctx context.Context, limit int) ([]stored.MemoryOutboxEntry, error)
+	GetSessionByID(ctx context.Context, id uuid.UUID) (*stored.Session, error)
+	MarkOutboxProcessed(ctx context.Context, sessionID uuid.UUID, turnNo int64) error
 }
 
-// OutboxRepository — интерфейс для работы с memory_outbox (реализуется в PostgreSQL).
-type OutboxRepository interface {
-	// FetchUnprocessed забирает необработанные задачи (например, пачками по limit).
-	FetchUnprocessed(ctx context.Context, limit int) ([]*OutboxTask, error)
-	
-	// MarkProcessed помечает задачу как успешно обработанную.
-	MarkProcessed(ctx context.Context, sessionID string, turnNo int64) error
-}
+var _ OutboxRepository = (*postgres.Storage)(nil)
 
 // IndexerWorker — фоновый воркер индексации памяти.
 type IndexerWorker struct {
@@ -55,34 +51,32 @@ func (w *IndexerWorker) Run(ctx context.Context) {
 }
 
 func (w *IndexerWorker) processBatch(ctx context.Context) {
-	tasks, err := w.outbox.FetchUnprocessed(ctx, 10) // Забираем пачками по 10
+	tasks, err := w.outbox.FetchPendingOutbox(ctx, 10)
 	if err != nil {
 		log.Printf("Failed to fetch outbox: %v", err)
 		return
 	}
 
 	for _, task := range tasks {
-		if task == nil || task.Turn == nil {
+		turn := task.Payload
+		if turn.Narration == nil {
 			continue
 		}
 
-		turn := task.Turn
-
-		// Безопасное извлечение текста: проверка на nil, чтобы избежать паники,
-		// если ИИ не вернул narration (например, ход только с броском кубика).
-		summary := ""
-		if turn.Narration != nil {
-			summary = *turn.Narration
+		session, err := w.outbox.GetSessionByID(ctx, task.SessionID)
+		if err != nil {
+			log.Printf("Failed to load session %s for memory: %v", task.SessionID, err)
+			continue
 		}
 
-		// 1. Формируем фрагмент памяти для Elasticsearch.
 		fragment := &domain.MemoryFragment{
-			ID:        turn.RequestID, // или генерируем UUID
-			SessionID: task.SessionID,
-			TurnNo:    turn.TurnNo,
-			GameDay:   turn.GameDay,
-			Summary:   summary,
-			// EntityIDs и EventIDs заполняются из результата ИИ
+			ID:              fmt.Sprintf("%s:%d", task.SessionID, task.TurnNo),
+			SessionID:       task.SessionID,
+			ScenarioID:      session.ScenarioID,
+			ScenarioVersion: session.ScenarioVersion,
+			TurnNo:          task.TurnNo,
+			GameDay:         turn.GameDay,
+			Summary:         *turn.Narration,
 		}
 
 		// 2. Индексируем в Elasticsearch.
@@ -91,14 +85,8 @@ func (w *IndexerWorker) processBatch(ctx context.Context) {
 			continue // Оставляем в outbox для ретрая
 		}
 
-		// 3. Обновляем связи (с предыдущим ходом).
-		// В идеале нужно достать prev_id из ES или Redis.
-		// ... (логика связывания) ...
-		// w.esStore.UpdateLinks(ctx, fragment)
-
-		// 4. Помечаем в БД как обработанное.
-		if err := w.outbox.MarkProcessed(ctx, task.SessionID, turn.TurnNo); err != nil {
-			log.Printf("Failed to mark processed turn %d for session %s: %v", turn.TurnNo, task.SessionID, err)
+		if err := w.outbox.MarkOutboxProcessed(ctx, task.SessionID, task.TurnNo); err != nil {
+			log.Printf("Failed to mark processed turn %d for session %s: %v", task.TurnNo, task.SessionID, err)
 		}
 	}
 }

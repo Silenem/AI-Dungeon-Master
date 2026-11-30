@@ -22,6 +22,8 @@ const (
 	ZeroHPUnconscious ZeroHPMode = "unconscious" // Потеря сознания (нарративное поражение)
 	ZeroHPDeathSaves  ZeroHPMode = "death_saves" // Спасброски от смерти
 	ZeroHPDead        ZeroHPMode = "dead"        // Мгновенная смерть
+	ZeroHPHardcore    ZeroHPMode = "hardcore"
+	ZeroHPInjury      ZeroHPMode = "severe_injury"
 )
 
 // --- ПРАВИЛА КЛАССОВ И ПОДКЛАССОВ (Дерево классов v0) ---
@@ -268,8 +270,10 @@ func ApplyDamage(currentHP, damage int, mode ZeroHPMode) (newHP int, status stri
 	switch mode {
 	case ZeroHPDeathSaves:
 		return newHP, "dying"
-	case ZeroHPDead:
+	case ZeroHPDead, ZeroHPHardcore:
 		return newHP, "dead"
+	case ZeroHPInjury:
+		return newHP, "unconscious"
 	default:
 		return newHP, "unconscious"
 	}

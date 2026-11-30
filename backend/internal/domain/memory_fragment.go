@@ -1,19 +1,21 @@
 package domain
 
+import "github.com/google/uuid"
+
 // MemoryFragment — документ для Elasticsearch (adventure-memory).
 type MemoryFragment struct {
-	ID              string   `json:"id"`
-	SessionID       string   `json:"session_id"`
-	ScenarioID      string   `json:"scenario_id"`
-	ScenarioVersion int      `json:"scenario_version"`
-	TurnNo          int64    `json:"turn_no"`
-	GameDay         int      `json:"game_day"`
-	Summary         string   `json:"summary"`
-	EntityIDs       []string `json:"entity_ids"`
-	EventIDs        []string `json:"event_ids"`
-	PrevID          *string  `json:"prev_id"`     // Nullable (указатель)
-	NextID          *string  `json:"next_id"`     // Nullable (указатель)
-	RelatedIDs      []string `json:"related_ids"`
+	ID              string    `json:"id"`
+	SessionID       uuid.UUID `json:"session_id"`
+	ScenarioID      string    `json:"scenario_id"`
+	ScenarioVersion int       `json:"scenario_version"`
+	TurnNo          int64     `json:"turn_no"`
+	GameDay         int       `json:"game_day"`
+	Summary         string    `json:"summary"`
+	EntityIDs       []string  `json:"entity_ids"`
+	EventIDs        []string  `json:"event_ids"`
+	PrevID          *string   `json:"prev_id"` // Nullable (указатель)
+	NextID          *string   `json:"next_id"` // Nullable (указатель)
+	RelatedIDs      []string  `json:"related_ids"`
 }
 
 // LinkPrev — связывание с предыдущим фрагментом.

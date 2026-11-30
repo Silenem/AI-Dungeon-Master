@@ -1,22 +1,26 @@
 package domain
 
-import "time"
+import (
+	"time"
+
+	"github.com/google/uuid"
+)
 
 // ActiveSession — оперативное состояние сессии.
 type ActiveSession struct {
-	SessionID       string    `json:"session_id"`
-	CharacterID     string    `json:"character_id"`
-	Revision        int64     `json:"revision"`
-	Status          string    `json:"status"`
-	LastPlayedAt    time.Time `json:"last_played_at"` // При маршалинге даст RFC 3339
-	State           Snapshot  `json:"state"`
-	ActiveRequestID *string   `json:"active_request_id"` // nil, если нет активного запроса
+	SessionID       uuid.UUID  `json:"-"`
+	CharacterID     uuid.UUID  `json:"character_id"`
+	Revision        int64      `json:"revision"`
+	Status          string     `json:"status"`
+	LastPlayedAt    time.Time  `json:"last_played_at"` // При маршалинге даст RFC 3339
+	State           Snapshot   `json:"state"`
+	ActiveRequestID *uuid.UUID `json:"active_request_id"` // nil, если нет активного запроса
 }
 
 // TryAcquireRequest — защита от параллельных запросов (идемпотентность).
-func (s *ActiveSession) TryAcquireRequest(requestID string) bool {
-	if s.ActiveRequestID != nil && *s.ActiveRequestID == requestID {
-		// Запрос уже выполняется или выполнен
+func (s *ActiveSession) TryAcquireRequest(requestID uuid.UUID) bool {
+	if requestID == uuid.Nil || s.ActiveRequestID != nil ||
+		(s.State.LastTurn != nil && s.State.LastTurn.RequestID == requestID) {
 		return false
 	}
 	s.ActiveRequestID = &requestID
