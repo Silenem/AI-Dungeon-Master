@@ -17,6 +17,7 @@ type Store interface {
 	SaveActiveSession(ctx context.Context, session *domain.ActiveSession) error
 	GetActiveSession(ctx context.Context, sessionID uuid.UUID) (*domain.ActiveSession, error)
 	AcquireRequest(ctx context.Context, sessionID, requestID uuid.UUID, revision int64) (*domain.ActiveSession, error)
+	ReleaseRequest(ctx context.Context, sessionID, requestID uuid.UUID) error
 	PushRecentTurn(ctx context.Context, sessionID uuid.UUID, turn *domain.Turn) error
 	GetRecentTurns(ctx context.Context, sessionID uuid.UUID, count int) ([]*domain.Turn, error)
 	PushPendingMemory(ctx context.Context, sessionID uuid.UUID, turn *domain.Turn) error
@@ -118,6 +119,28 @@ func (s *redisStore) AcquireRequest(ctx context.Context, sessionID, requestID uu
 		return nil
 	})
 	return acquired, err
+}
+
+func (s *redisStore) ReleaseRequest(ctx context.Context, sessionID, requestID uuid.UUID) error {
+	key := fmt.Sprintf("session:%s:state", sessionID)
+	return s.watchState(ctx, key, func(tx *redis.Tx) error {
+		session, err := decodeState(tx.Get(ctx, key), sessionID)
+		if errors.Is(err, redis.Nil) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if session.ActiveRequestID == nil || *session.ActiveRequestID != requestID {
+			return nil
+		}
+		session.ActiveRequestID = nil
+		data, err := json.Marshal(session)
+		if err != nil {
+			return err
+		}
+		return setState(ctx, tx, key, data)
+	})
 }
 
 func (s *redisStore) watchState(ctx context.Context, key string, apply func(*redis.Tx) error) error {

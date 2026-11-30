@@ -389,24 +389,12 @@ func (a Attributes) MakeCheck(stat int16, dc int) CheckResult {
 	mod := a.Modifier(stat)
 	total := roll + mod
 
-	critSuccess := roll == 20
-	critFail := roll == 1
-
-	success := total >= dc
-	if critSuccess {
-		success = true
-	} else if critFail {
-		success = false
-	}
-
 	return CheckResult{
-		Roll:        roll,
-		Modifier:    mod,
-		Total:       total,
-		DC:          dc,
-		Success:     success,
-		CritSuccess: critSuccess,
-		CritFail:    critFail,
+		Roll:     roll,
+		Modifier: mod,
+		Total:    total,
+		DC:       dc,
+		Success:  total >= dc,
 	}
 }
 
