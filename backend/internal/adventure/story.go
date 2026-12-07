@@ -103,11 +103,23 @@ func (e encounter) opponent(facts map[string]bool) game.Opponent {
 		e.Actor.ArmorClass = e.Preparation.ArmorClass
 		e.Movement = e.Preparation.Movement
 	}
-	return game.Opponent{
+	opponent := game.Opponent{
 		ID: e.ID, Name: e.Name, Actor: e.Actor, Reach: e.Reach, Movement: e.Movement,
 		Damage: data.Dice{Count: 1, Sides: e.DamageSides}, DamageBonus: e.DamageBonus,
 		StartingDistance: e.distance,
 	}
+	if profile, ok := npcCombatProfiles[e.Actor.CombatProfile]; ok {
+		opponent.Movement = profile.Movement
+		opponent.WeaponProficiency = profile.WeaponProficiency
+		opponent.Unarmed = true
+		for _, id := range e.Actor.EquipmentIDs {
+			if item, ok := data.LookupItem(id); ok && item.Weapon != nil && item.Weapon.Melee {
+				opponent.WeaponID, opponent.Unarmed = id, false
+				break
+			}
+		}
+	}
+	return opponent
 }
 
 func (s *Story) combatEncounter(state *game.State, location string) encounter {
@@ -119,7 +131,7 @@ func (s *Story) combatEncounter(state *game.State, location string) encounter {
 		}
 		for _, npc := range s.SceneNPCs[location] {
 			if slices.Contains(state.Combat.InitiativeOrder, npc.ID) && npc.When.Match(state.World.Facts) {
-				return s.encounterForNPC(npc)
+				return s.encounterForNPC(npc, state)
 			}
 		}
 	}
@@ -156,6 +168,9 @@ func Load(row *domain.Scenario) (*Story, error) {
 			if !game.ValidID(npc.ID) || strings.TrimSpace(npc.Name) == "" || npc.Distance < 0 ||
 				npc.HP < 0 || npc.ArmorClass < 0 {
 				return nil, fmt.Errorf("invalid scene NPC %s in %s", npc.ID, location)
+			}
+			if err := npc.validateProfile(); err != nil {
+				return nil, fmt.Errorf("scene NPC %s in %s: %w", npc.ID, location, err)
 			}
 		}
 	}

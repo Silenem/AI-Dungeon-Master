@@ -20,11 +20,15 @@ type SceneTarget struct {
 
 type sceneNPC struct {
 	SceneTarget
-	When       domain.FactConditions `json:"when"`
-	Distance   int                   `json:"distance"`
-	HP         int                   `json:"hp"`
-	ArmorClass int                   `json:"armor_class"`
-	Dialogue   []string              `json:"dialogue"`
+	When           domain.FactConditions `json:"when"`
+	Distance       int                   `json:"distance"`
+	HP             int                   `json:"hp"`
+	ArmorClass     int                   `json:"armor_class"`
+	Dialogue       []string              `json:"dialogue"`
+	Role           string                `json:"role"`
+	CombatProfile  string                `json:"combat_profile"`
+	CombatTraining bool                  `json:"combat_training"`
+	Equipment      []string              `json:"equipment"`
 }
 
 func npcDefeated(state *game.State, id string) bool {
@@ -48,9 +52,7 @@ func (s *Story) defeatedDialogue(location, action string, state *game.State) boo
 	})
 }
 
-// A scene actor uses an authored combat profile when it has one. Everyone
-// else uses the regular civilian profile, with per-NPC HP and armor overrides.
-func (s *Story) encounterForNPC(npc sceneNPC) encounter {
+func (s *Story) encounterForNPC(npc sceneNPC, state *game.State) encounter {
 	distance := npc.Distance
 	if distance == 0 {
 		distance = 5
@@ -66,16 +68,14 @@ func (s *Story) encounterForNPC(npc sceneNPC) encounter {
 		enemy.distance = distance
 		return enemy
 	}
-	hp, ac := npc.HP, npc.ArmorClass
-	if hp == 0 {
-		hp = 6
-	}
-	if ac == 0 {
-		ac = 10
+	actor := npc.newCombatActor()
+	if saved := state.World.Actors[npc.ID]; saved != nil {
+		actor = *saved
 	}
 	return encounter{
 		ID: npc.ID, Name: npc.Name, distance: distance, sceneFight: true,
-		Actor: game.Actor{Attributes: data.Attributes{Strength: 10, Dexterity: 10, Willpower: 10, Constitution: 10}, HP: hp, MaxHP: hp, ArmorClass: ac},
+		// Saved generic actors without a profile keep the rules of their fight.
+		Actor: actor,
 		Reach: 5, Movement: 30, DamageSides: 4,
 		StartText:   "Начинается бой. Противник — " + npc.Name + ".",
 		DefeatFact:  "npc_defeated:" + npc.ID,
@@ -139,7 +139,7 @@ func (s *Story) attackFromScene(state *game.State, location string, resolver gam
 		if (decision.Action == "cast_fire" || decision.Action == "cast_ice") && state.Hero.ClassID != data.ClassMystic {
 			return rejected("spell_unknown", "Герой не знает этого заклинания.")
 		}
-		enemy := s.encounterForNPC(npc)
+		enemy := s.encounterForNPC(npc, state)
 		result, confirmed := startCombat(state, resolver, enemy)
 		if result.Status != game.StatusResolved || state.Mode != "combat" {
 			return result, confirmed

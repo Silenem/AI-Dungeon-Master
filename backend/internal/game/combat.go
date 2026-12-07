@@ -6,14 +6,17 @@ import (
 )
 
 type Opponent struct {
-	ID               string
-	Name             string
-	Actor            Actor
-	Reach            int
-	Movement         int
-	Damage           items.Dice
-	DamageBonus      int
-	StartingDistance int
+	ID                string
+	Name              string
+	Actor             Actor
+	Reach             int
+	Movement          int
+	Damage            items.Dice
+	DamageBonus       int
+	StartingDistance  int
+	WeaponID          string
+	WeaponProficiency int
+	Unarmed           bool
 }
 
 func (r Resolver) StartCombat(s *State, enemy Opponent) Result {
@@ -113,17 +116,35 @@ func (r Resolver) opponentTurn(s *State, enemy Opponent, result *Result) {
 		return
 	}
 	target, _ := s.vitals(s.HeroID)
-	strength := enemy.Actor.Attributes.Modifier(enemy.Actor.Strength)
-	attack := r.resolveAttack(target, "strength",
-		[]Modifier{{SourceID: enemy.ID, Value: strength}},
-		[]Modifier{{SourceID: enemy.ID, Value: enemy.DamageBonus}},
-		enemy.Damage, "bludgeoning", false)
+	attack := r.opponentAttack(target, enemy)
 	result.Rolls = append(result.Rolls, attack.Rolls...)
 	result.Changes = append(result.Changes, attack.Changes...)
-	result.Message = enemy.Name + " атакует и промахивается."
-	if attack.Outcome != "miss" {
-		result.Message = enemy.Name + " попадает и ранит героя."
+	strike := " атакует"
+	if enemy.Unarmed {
+		strike = " бьёт кулаком"
 	}
+	result.Message = enemy.Name + strike + " и промахивается."
+	if attack.Outcome != "miss" {
+		result.Message = enemy.Name + strike + " и попадает."
+	}
+}
+
+func (r Resolver) opponentAttack(target vitals, enemy Opponent) Result {
+	if enemy.Unarmed {
+		return r.unarmedAttack(target, enemy.Actor.Attributes)
+	}
+	if item, ok := items.LookupItem(enemy.WeaponID); ok && item.Weapon != nil && item.Weapon.Melee {
+		ability, bonus, valid := weaponBonus(&Hero{Attributes: enemy.Actor.Attributes}, item.ID, item.Weapon.AttackStats, "")
+		if valid {
+			return r.resolveAttack(target, ability,
+				[]Modifier{{SourceID: ability, Value: bonus}, {SourceID: "proficiency", Value: enemy.WeaponProficiency}},
+				[]Modifier{{SourceID: ability, Value: bonus}}, item.Weapon.Damage, item.Weapon.DamageType, false)
+		}
+	}
+	strength := enemy.Actor.Attributes.Modifier(enemy.Actor.Strength)
+	return r.resolveAttack(target, "strength",
+		[]Modifier{{SourceID: enemy.ID, Value: strength}},
+		[]Modifier{{SourceID: enemy.ID, Value: enemy.DamageBonus}}, enemy.Damage, "bludgeoning", false)
 }
 
 func (s *State) setCombatDistance(enemyID string, distance int) {

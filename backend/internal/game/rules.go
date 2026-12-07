@@ -354,21 +354,28 @@ func (s *State) vitals(id string) (vitals, bool) {
 
 func (s *State) heroAC() int {
 	dex := s.Hero.Attributes.Modifier(s.Hero.Dexterity)
-	ac := 10 + dex
+	var armor *items.ArmorSpec
 	if _, def, ok := s.item(s.Hero.Equipment["body"]); ok && def.Equipment != nil && def.Equipment.Armor != nil {
-		armor := def.Equipment.Armor
-		switch armor.Category {
-		case items.ArmorHeavy:
-			dex = 0
-		case items.ArmorMedium:
-			dex = min(dex, 2)
-		}
-		ac = armor.BaseAC + dex
+		armor = def.Equipment.Armor
 	}
+	shield := 0
 	if _, def, ok := s.item(s.Hero.Equipment["off_hand"]); ok && def.Equipment != nil {
-		ac += def.Equipment.ACBonus
+		shield = def.Equipment.ACBonus
 	}
-	return ac
+	return EquippedArmorClass(dex, armor, shield)
+}
+
+func EquippedArmorClass(dex int, armor *items.ArmorSpec, shield int) int {
+	if armor == nil {
+		return 10 + dex + shield
+	}
+	switch armor.Category {
+	case items.ArmorHeavy:
+		dex = 0
+	case items.ArmorMedium:
+		dex = min(dex, 2)
+	}
+	return armor.BaseAC + dex + shield
 }
 
 func (v vitals) heal(amount int) Change {

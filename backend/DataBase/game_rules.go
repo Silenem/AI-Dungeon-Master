@@ -181,6 +181,20 @@ var itemDefs = map[string]ItemDef{
 			Category: ArmorMedium, BaseAC: 14, StealthDisadvantage: true,
 		}},
 	},
+	"chain_shirt": {
+		Name: "Кольчужная рубаха",
+		Equipment: &EquipmentSpec{Slot: "body", Armor: &ArmorSpec{
+			Category: ArmorMedium, BaseAC: 13,
+		}},
+	},
+	"club": {
+		Name:      "Дубинка",
+		Equipment: &EquipmentSpec{Slot: "main_hand"},
+		Weapon: &WeaponSpec{
+			Damage: Dice{Count: 1, Sides: 4}, DamageType: "bludgeoning", Hands: 1, Melee: true,
+			AttackStats: []string{"strength"},
+		},
+	},
 	"spear": {
 		Name:      "Копьё",
 		Equipment: &EquipmentSpec{Slot: "main_hand"},

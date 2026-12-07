@@ -89,11 +89,13 @@ func (h Hero) character() rules.Character {
 
 type Actor struct {
 	rules.Attributes
-	HP         int               `json:"hp"`
-	MaxHP      int               `json:"max_hp"`
-	ArmorClass int               `json:"armor_class"`
-	Status     string            `json:"status,omitempty"`
-	Effects    []json.RawMessage `json:"effects"`
+	HP            int               `json:"hp"`
+	MaxHP         int               `json:"max_hp"`
+	ArmorClass    int               `json:"armor_class"`
+	Status        string            `json:"status,omitempty"`
+	Effects       []json.RawMessage `json:"effects"`
+	CombatProfile string            `json:"combat_profile,omitempty"`
+	EquipmentIDs  []string          `json:"equipment_ids,omitempty"`
 }
 
 type SceneObject struct {

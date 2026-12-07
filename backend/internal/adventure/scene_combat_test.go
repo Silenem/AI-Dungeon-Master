@@ -35,6 +35,19 @@ func storyWithSceneNPCs(t *testing.T) *Story {
 			t.Fatal(err)
 		}
 	}
+	profileMigration, err := os.ReadFile("../../DataBase/migrations/000011_innkeeper_profile.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, npc := range npcs["tavern"] {
+		if npc.ID == "innkeeper" {
+			npc.HP, npc.ArmorClass = 0, 0
+			if err := json.Unmarshal(bytes.Split(profileMigration, []byte("$innkeeper$"))[1], &npc); err != nil {
+				t.Fatal(err)
+			}
+			npcs["tavern"][i] = npc
+		}
+	}
 	definition["scene_npcs"], err = json.Marshal(npcs)
 	if err != nil {
 		t.Fatal(err)
@@ -72,11 +85,17 @@ func TestSceneAttackStartsCombatAndSurvivesReload(t *testing.T) {
 		t.Fatalf("invalid combat state: %+v", next.Combat)
 	}
 	reloaded, err := game.LoadState(id, next)
-	if err != nil || reloaded.World.Actors["innkeeper"].HP != 7 || story.Describe(next, reloaded).Opponent != "Трактирщик" {
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := reloaded.World.Actors["innkeeper"]
+	if host == nil || host.CombatProfile != commonerProfile || host.HP != 1 || host.MaxHP != 4 ||
+		host.ArmorClass != 10 || story.Describe(next, reloaded).Opponent != "Трактирщик" {
 		t.Fatalf("opponent was lost on reload: %+v, %v", reloaded, err)
 	}
 	after, result := runAction(t, story, id, next, "end_turn", func(sides int) int { return sides })
-	if result.Status != game.StatusResolved || !strings.Contains(result.Confirmed, "Трактирщик") || after.Combat.Round != 2 {
+	if result.Status != game.StatusResolved || !strings.Contains(result.Confirmed, "Трактирщик бьёт кулаком") ||
+		after.Combat.Round != 2 || len(result.Rolls) != 2 || result.Rolls[1].Total != 1 || len(result.Rolls[1].Dice) != 0 {
 		t.Fatalf("wrong opponent or round after reload: %+v", result)
 	}
 }
@@ -100,7 +119,67 @@ func TestSceneAttackChecksPresenceAndUsesTheSameEngineForOtherNPCs(t *testing.T)
 	}
 	next, result, err = story.Resolve(next, state, decision, "", func(sides int) int { return sides })
 	if err != nil || result.Outcome != "combat_started" || next.Combat == nil ||
-		!slices.Contains(next.Combat.InitiativeOrder, "sava") || state.World.Actors["sava"].HP != 3 {
+		!slices.Contains(next.Combat.InitiativeOrder, "sava") || state.World.Actors["sava"].HP != 1 {
 		t.Fatalf("present non-encounter NPC did not fight: %+v, %v", result, err)
+	}
+}
+
+func TestGuardProfileUsesWornGearAndWeapon(t *testing.T) {
+	story := storyWithSceneNPCs(t)
+	story.SceneNPCs["tavern"] = append(story.SceneNPCs["tavern"], sceneNPC{
+		SceneTarget: SceneTarget{ID: "watchman", Name: "Стражник"},
+		Role:        guardProfile,
+	})
+	id, snapshot := startTestStory(t, story, data.ClassFighter)
+	state, err := game.LoadState(id, snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opening := []int{20, 1, 17}
+	next, result, err := story.Resolve(snapshot, state, Decision{Action: "attack_unarmed", TargetID: "watchman"}, "", func(int) int {
+		roll := opening[0]
+		opening = opening[1:]
+		return roll
+	})
+	guard := state.World.Actors["watchman"]
+	if err != nil || result.Outcome != "combat_started" || guard == nil || guard.CombatProfile != guardProfile ||
+		guard.MaxHP != 11 || guard.HP != 8 || guard.ArmorClass != 16 {
+		t.Fatalf("guard profile: %+v, %+v, %v", guard, result, err)
+	}
+	_, result = runAction(t, story, id, next, "end_turn", func(sides int) int {
+		if sides == 20 {
+			return 13
+		}
+		return 3
+	})
+	if len(result.Rolls) != 2 || result.Rolls[0].Total != 16 || result.Rolls[1].Sides != 6 ||
+		result.Rolls[1].Total != 4 || result.Rolls[1].DamageType != "piercing" {
+		t.Fatalf("guard spear: %+v", result)
+	}
+	npc := sceneNPC{Role: "innkeeper", CombatTraining: true}
+	trained := npc.newCombatActor()
+	if trained.CombatProfile != guardProfile || len(trained.EquipmentIDs) != 0 || trained.ArmorClass != 11 {
+		t.Fatalf("training should not supply a uniform: %+v", trained)
+	}
+}
+
+func TestExistingFightKeepsItsSavedStats(t *testing.T) {
+	story := storyWithSceneNPCs(t)
+	id, snapshot := startTestStory(t, story, data.ClassFighter)
+	state, err := game.LoadState(id, snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.World.Actors["innkeeper"] = &game.Actor{
+		Attributes: data.Attributes{Strength: 10, Dexterity: 10, Willpower: 10, Constitution: 10},
+		HP:         10, MaxHP: 10, ArmorClass: 11,
+	}
+	next, result, err := story.Resolve(snapshot, state, Decision{Action: "attack_unarmed", TargetID: "innkeeper"}, "", func(sides int) int { return sides })
+	if err != nil || result.Outcome != "combat_started" || state.World.Actors["innkeeper"].HP != 7 {
+		t.Fatalf("legacy actor changed: %+v, %v", result, err)
+	}
+	_, result = runAction(t, story, id, next, "end_turn", func(sides int) int { return sides })
+	if len(result.Rolls) != 2 || result.Rolls[1].Sides != 4 {
+		t.Fatalf("legacy attack changed: %+v", result)
 	}
 }
