@@ -112,7 +112,7 @@ func (a *adventureAPI) start(w http.ResponseWriter, r *http.Request) {
 }
 
 func playable(saved *data.Session) bool {
-	return saved.ScenarioID == adventure.ID && saved.ScenarioVersion == adventure.Version && saved.State.Adventure != nil
+	return saved.ScenarioID == adventure.ID && saved.ScenarioVersion >= 1 && saved.ScenarioVersion <= adventure.Version && saved.State.Adventure != nil
 }
 
 func (a *adventureAPI) authorize(w http.ResponseWriter, r *http.Request) (uuid.UUID, *data.Session) {
@@ -319,13 +319,14 @@ func (a *adventureAPI) turn(w http.ResponseWriter, r *http.Request) {
 		adventureUnavailable(w, "resolve turn", err)
 		return
 	}
-	turnContext.Scene = story.Describe(next, state)
-	turnContext.Scene.Options = nil
-	turnContext.Known = story.Known(state)
-	narration, err := master.Narrate(ctx, turnContext, result)
-	if err != nil {
-		log.Printf("adventure narration uses confirmed Go outcome: %v", err)
-		narration = result.Confirmed
+	narration := result.Confirmed
+	if result.Status == game.StatusResolved {
+		turnContext.World = story.PromptWorld(next, state)
+		narration, err = master.Narrate(ctx, turnContext, result)
+		if err != nil {
+			log.Printf("adventure narration uses confirmed Go outcome: %v", err)
+			narration = result.Confirmed
+		}
 	}
 	narration = clipped(narration, 1700)
 	rawResult, err := json.Marshal(result)
@@ -337,7 +338,7 @@ func (a *adventureAPI) turn(w http.ResponseWriter, r *http.Request) {
 	completed := domain.NewTurn(input.RequestID, active.Revision+1, 1, rawInput)
 	completed.Result, completed.Narration = rawResult, &narration
 	completed.Checkpoint = &domain.StoryCheckpoint{Rationale: clipped(decision.Rationale, 180)}
-	for _, thesis := range decision.Theses[:min(len(decision.Theses), 3)] {
+	for _, thesis := range decision.Theses[:min(len(decision.Theses), 2)] {
 		if thesis = clipped(thesis, 150); thesis != "" {
 			completed.Checkpoint.Theses = append(completed.Checkpoint.Theses, thesis)
 		}
@@ -374,21 +375,23 @@ func alreadyApplied(active *domain.ActiveSession, requestID uuid.UUID) bool {
 }
 
 func (a *adventureAPI) turnContext(ctx context.Context, story *adventure.Story, active *domain.ActiveSession, state *game.State, input string) adventure.TurnContext {
-	turn := adventure.TurnContext{Input: input, Scene: story.Describe(active.State, state), Known: story.Known(state), Recent: []string{}, Memory: []string{}}
+	turn := adventure.TurnContext{Input: input, Scene: story.Describe(active.State, state), World: story.PromptWorld(active.State, state)}
 	recent := active.State.RecentTurns
-	for _, item := range recent[max(0, len(recent)-3):] {
+	for _, item := range recent[max(0, len(recent)-2):] {
 		public := presentTurn(item)
 		if item.Checkpoint != nil && len(item.Checkpoint.Theses) > 0 {
 			confirmed := item.Checkpoint.Theses[len(item.Checkpoint.Theses)-1]
-			turn.Recent = append(turn.Recent, clipped(public.Text, 100)+" → "+clipped(confirmed, 230))
+			turn.Recent = append(turn.Recent, clipped(public.Text, 70)+" → "+clipped(confirmed, 155))
 		}
 	}
 	search, cancel := context.WithTimeout(ctx, 1100*time.Millisecond)
 	defer cancel()
-	memories, err := a.memory.SearchMemory(search, active.SessionID, clipped(input+" "+turn.Scene.Title, 170), 3)
+	memories, err := a.memory.SearchMemory(search, active.SessionID, clipped(input+" "+turn.Scene.Title, 170), 1)
 	if err == nil {
 		for _, memory := range memories {
-			turn.Memory = append(turn.Memory, clipped(memory.Summary, 180))
+			if len(memory.Theses) > 0 && memory.TurnNo < active.Revision-1 {
+				turn.Memory = append(turn.Memory, clipped(memory.Theses[len(memory.Theses)-1], 125))
+			}
 		}
 	}
 	return turn

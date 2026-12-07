@@ -16,7 +16,7 @@ import (
 
 const (
 	ID      = "aspen-ford"
-	Version = 1
+	Version = 2
 )
 
 type Option struct {
@@ -210,6 +210,9 @@ func (s *Story) apply(state *game.State, progress *domain.AdventureProgress, res
 		return result, s.Messages["rite_failed"]
 	case "start_fight":
 		result := resolver.StartCombat(state, enemy)
+		if result.Status == game.StatusResolved {
+			facts["klim_called"] = true
+		}
 		message := s.Messages["fight"]
 		if result.Message != "" {
 			message += " " + result.Message
@@ -318,6 +321,11 @@ func combatAction(state *game.State, resolver game.Resolver, enemy game.Opponent
 		return result, result.Message
 	}
 	switch result.Outcome {
+	case "moved":
+		if action == "move_close" {
+			return result, "Герой сократил расстояние до противника."
+		}
+		return result, "Герой отступил от противника."
 	case "miss":
 		return result, "Атака не попала в противника."
 	case "hit", "critical_hit":

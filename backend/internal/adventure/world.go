@@ -1,0 +1,104 @@
+package adventure
+
+import (
+	"fmt"
+
+	data "github.com/Silenem/AI-Dungeon-Master/backend/DataBase"
+	"github.com/Silenem/AI-Dungeon-Master/backend/internal/domain"
+	"github.com/Silenem/AI-Dungeon-Master/backend/internal/game"
+)
+
+// WorldFrame is the player-visible projection of the current snapshot.
+type WorldFrame struct {
+	Place   string   `json:"place"`
+	View    string   `json:"view,omitempty"`
+	NPCs    []string `json:"npcs,omitempty"`
+	Objects []string `json:"objects,omitempty"`
+	Clues   []string `json:"clues,omitempty"`
+	Issue   string   `json:"open_issue,omitempty"`
+	Hero    string   `json:"hero,omitempty"`
+	Combat  string   `json:"combat,omitempty"`
+	End     string   `json:"ending,omitempty"`
+}
+
+type contextRules struct {
+	Places map[string]placeContext `json:"places"`
+	Clues  []sceneLine             `json:"clues"`
+	Issues []sceneLine             `json:"issues"`
+}
+
+type placeContext struct {
+	View    string      `json:"view"`
+	NPCs    []sceneLine `json:"npcs"`
+	Objects []sceneLine `json:"objects"`
+}
+
+func currentLines(lines []sceneLine, facts map[string]bool) []string {
+	var visible []string
+	for _, line := range lines {
+		if line.When.Match(facts) {
+			visible = append(visible, line.Text)
+		}
+	}
+	return visible
+}
+
+func (s *Story) PromptWorld(snapshot domain.Snapshot, state *game.State) WorldFrame {
+	if snapshot.Adventure == nil {
+		return WorldFrame{}
+	}
+	progress := snapshot.Adventure
+	scene := s.Locations[progress.Location]
+	frame := WorldFrame{Place: scene.Title}
+	if progress.Ending != "" {
+		frame.End = s.Endings[progress.Ending]
+		return frame
+	}
+	facts := state.World.Facts
+	place, configured := s.Context.Places[progress.Location]
+	if configured {
+		frame.View = place.View
+		frame.NPCs = currentLines(place.NPCs, facts)
+		frame.Objects = currentLines(place.Objects, facts)
+		frame.Clues = currentLines(s.Context.Clues, facts)
+		if issues := currentLines(s.Context.Issues, facts); len(issues) != 0 {
+			frame.Issue = issues[0]
+		}
+	} else {
+		// Saved v1 adventures retain their authored facts.
+		frame.View = scene.describe(facts)
+		frame.Clues = s.Known(state)
+	}
+	hero := state.Hero
+	if hero.ClassID == data.ClassMystic {
+		frame.Hero = fmt.Sprintf("ячейки I круга: %d", hero.SpellSlots[1])
+	}
+	if inventoryItem(state, "bell_clapper") != nil {
+		frame.Hero = joinState(frame.Hero, "язык колокола у героя")
+	}
+	if inventoryItem(state, "thieves_tools") != nil {
+		frame.Hero = joinState(frame.Hero, "есть воровские инструменты")
+	}
+	if state.Mode == "combat" && state.Combat != nil {
+		frame.Hero = joinState(frame.Hero, fmt.Sprintf("хиты: %d/%d", hero.HP, heroMaxHP(hero)))
+		key := state.HeroID + ":" + s.Encounter.ID
+		zones := map[string]string{"adjacent": "вплотную", "near": "рядом", "far": "далеко"}
+		zone := zones[state.Combat.DistanceZones[key]]
+		if zone == "" {
+			zone = "дистанция неизвестна"
+		}
+		condition := "невредим"
+		if enemy := state.World.Actors[s.Encounter.ID]; enemy != nil && enemy.HP < enemy.MaxHP {
+			condition = "ранен"
+		}
+		frame.Combat = fmt.Sprintf("раунд %d, %s %s, %s", state.Combat.Round, s.Encounter.Name, condition, zone)
+	}
+	return frame
+}
+
+func joinState(first, second string) string {
+	if first == "" {
+		return second
+	}
+	return first + ", " + second
+}

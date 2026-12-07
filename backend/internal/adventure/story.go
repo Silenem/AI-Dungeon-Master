@@ -25,6 +25,7 @@ type Story struct {
 	Endings      map[string]string      `json:"endings"`
 	KnownFacts   map[string]string      `json:"known_facts"`
 	Messages     map[string]string      `json:"messages"`
+	Context      contextRules           `json:"world_context"`
 	rules        game.Rules
 }
 

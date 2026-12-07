@@ -13,11 +13,11 @@ type Master interface {
 }
 
 type TurnContext struct {
-	Input  string   `json:"player_input"`
-	Scene  Scene    `json:"scene"`
-	Known  []string `json:"established_facts"`
-	Recent []string `json:"recent_events"`
-	Memory []string `json:"retrieved_checkpoints"`
+	Input  string
+	Scene  Scene
+	World  WorldFrame
+	Recent []string
+	Memory []string
 }
 
 type Decision struct {
