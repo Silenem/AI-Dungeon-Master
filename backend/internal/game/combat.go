@@ -6,23 +6,43 @@ import (
 )
 
 type Opponent struct {
-	ID          string
-	Name        string
-	Actor       Actor
-	Reach       int
-	Movement    int
-	Damage      items.Dice
-	DamageBonus int
+	ID               string
+	Name             string
+	Actor            Actor
+	Reach            int
+	Movement         int
+	Damage           items.Dice
+	DamageBonus      int
+	StartingDistance int
 }
 
 func (r Resolver) StartCombat(s *State, enemy Opponent) Result {
 	if s.Mode == "combat" {
 		return Rejected("already_in_combat", "Этот бой уже начался.")
 	}
+	if enemy.ID == s.HeroID || !ValidID(enemy.ID) || enemy.Actor.HP <= 0 {
+		return Rejected("invalid_target", "Противник недоступен.")
+	}
+	if previous := s.World.Actors[enemy.ID]; previous != nil {
+		if previous.HP <= 0 {
+			return Rejected("invalid_target", "Противник больше не может сражаться.")
+		}
+		enemy.Actor = *previous
+	}
+	if s.World.Actors == nil {
+		s.World.Actors = make(map[string]*Actor)
+	}
+	if s.World.DistanceFeet == nil {
+		s.World.DistanceFeet = make(map[string]int)
+	}
 	s.Mode = "combat"
 	s.World.Actors[enemy.ID] = &enemy.Actor
 	s.Combat = &domain.Combat{Round: 1, DistanceZones: map[string]string{}}
-	s.setCombatDistance(enemy.ID, 20)
+	distance := enemy.StartingDistance
+	if distance <= 0 {
+		distance = 20
+	}
+	s.setCombatDistance(enemy.ID, distance)
 	heroBonus := s.Hero.Attributes.Modifier(s.Hero.Dexterity)
 	enemyBonus := enemy.Actor.Attributes.Modifier(enemy.Actor.Dexterity)
 	heroRoll := r.dice("initiative", s.HeroID, items.Dice{Count: 1, Sides: 20}, []Modifier{{SourceID: "dexterity", Value: heroBonus}})

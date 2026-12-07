@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	data "github.com/Silenem/AI-Dungeon-Master/backend/DataBase"
 	"github.com/Silenem/AI-Dungeon-Master/backend/internal/domain"
@@ -22,6 +23,7 @@ type Story struct {
 	Checks       map[string]sceneCheck   `json:"checks"`
 	Encounter    encounter               `json:"encounter"`
 	Encounters   map[string]encounter    `json:"encounters"`
+	SceneNPCs    map[string][]sceneNPC   `json:"scene_npcs"`
 	Events       []domain.GlobalEvent    `json:"global_events"`
 	Endings      map[string]string       `json:"endings"`
 	KnownFacts   map[string]string       `json:"known_facts"`
@@ -87,6 +89,8 @@ type encounter struct {
 	StartText   string     `json:"start_text"`
 	VictoryText string     `json:"victory_text"`
 	DefeatFact  string     `json:"defeat_fact"`
+	distance    int
+	sceneFight  bool
 	Preparation *struct {
 		When       domain.FactConditions `json:"when"`
 		Movement   int                   `json:"movement"`
@@ -102,14 +106,20 @@ func (e encounter) opponent(facts map[string]bool) game.Opponent {
 	return game.Opponent{
 		ID: e.ID, Name: e.Name, Actor: e.Actor, Reach: e.Reach, Movement: e.Movement,
 		Damage: data.Dice{Count: 1, Sides: e.DamageSides}, DamageBonus: e.DamageBonus,
+		StartingDistance: e.distance,
 	}
 }
 
-func (s *Story) combatEncounter(state *game.State) encounter {
+func (s *Story) combatEncounter(state *game.State, location string) encounter {
 	if state.Combat != nil {
 		for _, enemy := range s.Encounters {
 			if slices.Contains(state.Combat.InitiativeOrder, enemy.ID) {
 				return enemy
+			}
+		}
+		for _, npc := range s.SceneNPCs[location] {
+			if slices.Contains(state.Combat.InitiativeOrder, npc.ID) && npc.When.Match(state.World.Facts) {
+				return s.encounterForNPC(npc)
 			}
 		}
 	}
@@ -125,9 +135,11 @@ func Load(row *domain.Scenario) (*Story, error) {
 	if err := json.Unmarshal(row.Definition, &story); err != nil {
 		return nil, fmt.Errorf("decode scenario definition: %w", err)
 	}
-	if story.Start == "" || story.Locations[story.Start].Title == "" || len(story.Events) == 0 ||
-		(len(story.Encounters) == 0 && !story.Encounter.valid()) {
-		return nil, errors.New("scenario requires an opening location, an encounter and global events")
+	if story.Start == "" || story.Locations[story.Start].Title == "" || len(story.Events) == 0 {
+		return nil, errors.New("scenario requires an opening location and global events")
+	}
+	if story.Encounter.ID != "" && !story.Encounter.valid() {
+		return nil, errors.New("invalid legacy encounter")
 	}
 	enemyIDs := make(map[string]bool)
 	for action, enemy := range story.Encounters {
@@ -135,6 +147,23 @@ func Load(row *domain.Scenario) (*Story, error) {
 			return nil, fmt.Errorf("invalid encounter for %s", action)
 		}
 		enemyIDs[enemy.ID] = true
+	}
+	for location, npcs := range story.SceneNPCs {
+		if story.Locations[location].Title == "" {
+			return nil, fmt.Errorf("scene NPCs reference unknown location %s", location)
+		}
+		for _, npc := range npcs {
+			if !game.ValidID(npc.ID) || strings.TrimSpace(npc.Name) == "" || npc.Distance < 0 ||
+				npc.HP < 0 || npc.ArmorClass < 0 {
+				return nil, fmt.Errorf("invalid scene NPC %s in %s", npc.ID, location)
+			}
+		}
+	}
+	if story.Endings == nil {
+		story.Endings = make(map[string]string)
+	}
+	if story.Endings[sceneDefeatEnding] == "" {
+		story.Endings[sceneDefeatEnding] = "Герой погибает в этой схватке. Его приключение заканчивается."
 	}
 	story.Metadata = *row
 	story.Metadata.Definition = nil
@@ -168,6 +197,10 @@ func (s *Story) Known(state *game.State) []string {
 }
 
 func (s *Story) applyEvents(state *game.State, progress *domain.AdventureProgress, result *game.Result) {
+	if state.World.Facts["scene_fight_hero_fallen"] {
+		progress.Ending = sceneDefeatEnding
+		return
+	}
 	for _, event := range s.Events {
 		facts := state.World.Facts
 		key := "event:" + event.ID

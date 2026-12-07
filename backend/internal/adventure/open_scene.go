@@ -65,6 +65,10 @@ func (s *Story) applyOpenScene(state *game.State, progress *domain.AdventureProg
 	outcome := game.Result{Status: game.StatusResolved, Outcome: "applied"}
 	switch action {
 	case "tavern_drink":
+		if npcDefeated(state, "innkeeper") {
+			result, message := rejected("tavern_closed", "За стойкой сейчас некому налить пива.")
+			return result, message, true
+		}
 		if facts["tavern_brawl"] {
 			result, message := rejected("tavern_refusal", "После потасовки хозяин убирает кружку и отказывается наливать.")
 			return result, message, true

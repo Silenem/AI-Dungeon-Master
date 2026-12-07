@@ -26,7 +26,7 @@ func TestOpenScenePlaytestInputs(t *testing.T) {
 		if err != nil || decision.Action != expectedAction {
 			t.Fatalf("%q: got %+v, %v; want %s", input, decision, err, expectedAction)
 		}
-		next, outcome, err := story.Resolve(snapshot, state, decision.Action, input, nil)
+		next, outcome, err := story.Resolve(snapshot, state, decision, input, nil)
 		if err != nil || strings.Contains(outcome.Confirmed, "чего ты хочешь добиться") {
 			t.Fatalf("%q: %+v, %v", input, outcome, err)
 		}
@@ -75,7 +75,7 @@ func TestUnarmedActionKeepsTheEquippedWeapon(t *testing.T) {
 	if len(outcome.Rolls) != 2 || outcome.Rolls[1].Total != 3 || outcome.Rolls[1].DamageType != "bludgeoning" {
 		t.Fatalf("expected flat unarmed damage: %+v", outcome)
 	}
-	next, _, err := story.Resolve(snapshot, state, decision.Action, "", func(sides int) int { return sides })
+	next, _, err := story.Resolve(snapshot, state, decision, "", func(sides int) int { return sides })
 	if err != nil {
 		t.Fatal(err)
 	}

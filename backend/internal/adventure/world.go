@@ -76,6 +76,22 @@ func (s *Story) PromptWorld(snapshot domain.Snapshot, state *game.State) WorldFr
 		frame.View = scene.describe(facts)
 		frame.Clues = s.Known(state)
 	}
+	if npcs := s.SceneNPCs[progress.Location]; len(npcs) > 0 {
+		frame.NPCs = nil
+		for _, npc := range npcs {
+			if !npc.When.Match(facts) {
+				continue
+			}
+			name := npc.Name
+			if npcDefeated(state, npc.ID) {
+				name += " больше не может действовать"
+			}
+			frame.NPCs = append(frame.NPCs, name)
+		}
+		if progress.Location == "tavern" && facts["tavern_brawl"] && !npcDefeated(state, "innkeeper") {
+			frame.NPCs = append(frame.NPCs, "Трактирщик отказывается наливать герою после потасовки.")
+		}
+	}
 	hero := state.Hero
 	if hero.ClassID == data.ClassMystic {
 		frame.Hero = fmt.Sprintf("ячейки I круга: %d", hero.SpellSlots[1])
@@ -87,7 +103,7 @@ func (s *Story) PromptWorld(snapshot domain.Snapshot, state *game.State) WorldFr
 		frame.Hero = joinState(frame.Hero, "есть воровские инструменты")
 	}
 	if state.Mode == "combat" && state.Combat != nil {
-		opponent := s.combatEncounter(state)
+		opponent := s.combatEncounter(state, progress.Location)
 		frame.Hero = joinState(frame.Hero, fmt.Sprintf("хиты: %d/%d", hero.HP, heroMaxHP(hero)))
 		key := state.HeroID + ":" + opponent.ID
 		zones := map[string]string{"adjacent": "вплотную", "near": "рядом", "far": "далеко"}

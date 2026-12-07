@@ -315,7 +315,7 @@ func (a *adventureAPI) turn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	combatBefore := active.State.Combat != nil
-	next, result, err := story.Resolve(active.State, state, decision.Action, input.Text, nil)
+	next, result, err := story.Resolve(active.State, state, decision, input.Text, nil)
 	if err != nil {
 		adventureUnavailable(w, "resolve turn", err)
 		return

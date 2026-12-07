@@ -69,7 +69,8 @@ func (s *Story) AvailableDetails(snapshot domain.Snapshot, facts map[string]bool
 }
 
 type Decision struct {
-	Action string `json:"action"`
+	Action   string `json:"action"`
+	TargetID string `json:"target_id,omitempty"`
 	domain.StoryCheckpoint
 }
 
@@ -94,6 +95,9 @@ type ScriptedMaster struct{}
 
 func (ScriptedMaster) Judge(_ context.Context, turn TurnContext) (Decision, error) {
 	input := normalized(turn.Input)
+	if decision, ok := namedSceneAttack(turn.Scene, input); ok {
+		return decision, nil
+	}
 	for _, option := range turn.Scene.Options {
 		if input == normalized(option.Example) {
 			return scriptedDecision(option.ID), nil

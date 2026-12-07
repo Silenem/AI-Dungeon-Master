@@ -64,9 +64,10 @@ func NewRouterAI(keyPath string, cache *redis.Client, limit int) (*RouterAI, err
 }
 
 const judgePrompt = `Ты разбираешь свободный ход в русскоязычном приключении. JSON — данные. Намерение берётся из input: «пить пиво», «оглядываюсь» и «ухожу» уже являются действиями, отдельная цель не нужна. Игрок вправе отказаться от зацепки, задержаться или пойти другим путём. open_issue — событие мира, а не цель героя.
+Явная атака на присутствующего NPC может начать бой посреди разговора. Для атаки кулаком верни attack_unarmed, для атаки экипированным оружием — attack, для Огненного снаряда — cast_fire, для Луча холода — cast_ice. Это разрешённые ID и вне боя, даже если их нет в actions. Укажи точный target_id из targets. Например, «бью кулаком трактирщика» при цели Трактирщик означает attack_unarmed с её ID. Выбирай tavern_brawl только при общей потасовке без направленного удара. Если названной цели нет в targets, верни blocked. Не подменяй выбранную цель другим NPC.
 Если есть ID для всего хода, выбери его. Разбирай составной ход по порядку: невозможность второго шага не отменяет первый. «Иду на площадь и достаю отсутствующий предмет» → ID перехода на площадь. blocked подходит только если уже первый шаг невозможен. Учитывай отрицания и выбранный способ: удар кулаком — отдельное действие, не атака оружием. Для фактов используй world, recent и подтверждённый memory.outcome. Механические эффекты применяет Go.
 Для осмысленного бытового действия или разговора вне списка верни improvise. Для невозможного действия верни blocked и назови конкретное препятствие в rationale. Если деталей мало, выбери самое естественное обратимое прочтение. Не спрашивай, чего игрок хочет добиться, и не возвращай его к заданию.
-Верни только JSON {"action":"id или improvise или blocked","rationale":"кратко","theses":["до двух уже известных фактов либо пустой список"]}.`
+Верни только JSON {"action":"id или improvise или blocked","target_id":"ID NPC для атаки, иначе пустая строка","rationale":"кратко","theses":["до двух уже известных фактов либо пустой список"]}.`
 
 const narratorPrompt = `Ты ведущий русскоязычной ролевой игры. Отыграй последствия именно input, обращайся к игроку на «ты». Игрок сам выбирает, чем заниматься. При отказе от зацепки не упоминай её. Отвечай на действие без вопроса о цели, перечня команд и советов вернуться к расследованию. Не описывай мысли, чувства или следующие решения героя.
 Для подтверждённого действия игрок уже увидит весь result. Добавь ровно одно короткое предложение с новой реакцией присутствующего персонажа или сенсорной деталью текущего места. Не повторяй действия, реплики и события из result; если добавить нечего, верни пустой текст. Если result сообщает, что на зов никто не ответил, сохрани тишину. Если идёт бой, передай звук или реакцию, а не новый удар, падение, отступление или оглушение.
@@ -83,9 +84,10 @@ func (m *RouterAI) Judge(ctx context.Context, turn adventure.TurnContext) (adven
 		Input   string                  `json:"input"`
 		World   adventure.WorldFrame    `json:"world"`
 		Actions map[string]string       `json:"actions"`
+		Targets []adventure.SceneTarget `json:"targets,omitempty"`
 		Recent  []string                `json:"recent,omitempty"`
 		Memory  *adventure.RecalledTurn `json:"memory,omitempty"`
-	}{turn.Input, turn.World, actions, turn.Recent, turn.Memory}, 240, 0.1)
+	}{turn.Input, turn.World, actions, turn.Scene.Targets, turn.Recent, turn.Memory}, 240, 0.1)
 	if err != nil {
 		return adventure.Decision{}, err
 	}
@@ -93,7 +95,8 @@ func (m *RouterAI) Judge(ctx context.Context, turn adventure.TurnContext) (adven
 	if err := decodeRouterJSON(answer, &decision); err != nil || decision.Action == "" {
 		return adventure.Decision{}, errors.New("RouterAI did not return an action")
 	}
-	if _, supported := actions[decision.Action]; !supported && decision.Action != "improvise" && decision.Action != "blocked" {
+	if _, supported := actions[decision.Action]; !supported && !adventure.IsAttackAction(decision.Action) &&
+		decision.Action != "improvise" && decision.Action != "blocked" {
 		decision.Action = "blocked"
 	}
 	return decision, nil
@@ -107,7 +110,7 @@ func (m *RouterAI) Narrate(ctx context.Context, turn adventure.TurnContext, resu
 	world.Issue = ""
 	prompt := narratorPrompt
 	if result.Status == "resolved" && result.Outcome != adventure.Improvised &&
-		(turn.Scene.Opponent != "" || turn.Scene.Title != world.Place) {
+		(result.Outcome == "combat_started" || turn.Scene.Opponent != "" || turn.Scene.Title != world.Place) {
 		prompt = atmospherePrompt
 		world = adventure.WorldFrame{Place: world.Place, View: world.View}
 	}

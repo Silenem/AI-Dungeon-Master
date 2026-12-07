@@ -53,7 +53,7 @@ func runAction(t *testing.T, story *Story, id uuid.UUID, snapshot domain.Snapsho
 	if err != nil {
 		t.Fatal(err)
 	}
-	next, result, err := story.Resolve(snapshot, state, action, "Действие героя", dice)
+	next, result, err := story.Resolve(snapshot, state, Decision{Action: action}, "Действие героя", dice)
 	if err != nil {
 		t.Fatal(err)
 	}

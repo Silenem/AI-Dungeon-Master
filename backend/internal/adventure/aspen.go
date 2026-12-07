@@ -25,11 +25,12 @@ type Option struct {
 }
 
 type Scene struct {
-	Title       string   `json:"title"`
-	Description string   `json:"description"`
-	Objective   string   `json:"objective,omitempty"`
-	Options     []Option `json:"options"`
-	Opponent    string   `json:"-"`
+	Title       string        `json:"title"`
+	Description string        `json:"description"`
+	Objective   string        `json:"objective,omitempty"`
+	Options     []Option      `json:"options"`
+	Opponent    string        `json:"-"`
+	Targets     []SceneTarget `json:"-"`
 }
 
 type Outcome struct {
@@ -81,8 +82,9 @@ func (s *Story) Describe(snapshot domain.Snapshot, state *game.State) Scene {
 	}
 	add := func(id, example string) { scene.Options = append(scene.Options, Option{id, example}) }
 	if state.Mode == "combat" {
-		enemy := s.combatEncounter(state)
+		enemy := s.combatEncounter(state, progress.Location)
 		scene.Opponent = enemy.Name
+		scene.Targets = []SceneTarget{{ID: enemy.ID, Name: enemy.Name}}
 		target, approach := "противника", "Подхожу вплотную"
 		if enemy.ID == "klim" {
 			target, approach = "Клима", "Подхожу к Климу вплотную"
@@ -114,10 +116,14 @@ func (s *Story) Describe(snapshot domain.Snapshot, state *game.State) Scene {
 		add("end_turn", "Завершаю боевой ход")
 		return scene
 	}
+	for _, npc := range s.presentNPCs(progress.Location, state) {
+		scene.Targets = append(scene.Targets, npc.SceneTarget)
+	}
 	for _, option := range place.Options {
 		if option.When.Match(state.World.Facts) &&
 			(option.Object == "" || state.World.Objects[option.Object].Item != nil) &&
-			(option.Class == "" || option.Class == state.Hero.ClassID) {
+			(option.Class == "" || option.Class == state.Hero.ClassID) &&
+			!s.defeatedDialogue(progress.Location, option.ID, state) {
 			scene.Options = append(scene.Options, option.Option)
 		}
 	}
@@ -136,7 +142,7 @@ func heroMaxHP(hero game.Hero) int {
 	return character.MaxHP()
 }
 
-func (s *Story) Resolve(snapshot domain.Snapshot, state *game.State, action, input string, roll func(int) int) (domain.Snapshot, Outcome, error) {
+func (s *Story) Resolve(snapshot domain.Snapshot, state *game.State, decision Decision, input string, roll func(int) int) (domain.Snapshot, Outcome, error) {
 	if snapshot.Adventure == nil || snapshot.Adventure.Ending != "" {
 		return snapshot, Outcome{}, errors.New("adventure is not active")
 	}
@@ -145,12 +151,20 @@ func (s *Story) Resolve(snapshot domain.Snapshot, state *game.State, action, inp
 	scene := s.Describe(snapshot, state)
 	var result game.Result
 	var confirmed string
-	if hasOption(scene, action) {
-		resolver := game.Resolver{Rules: s.rules, RollDie: roll}
-		result, confirmed = s.apply(state, &progress, resolver, action, input)
+	resolver := game.Resolver{Rules: s.rules, RollDie: roll}
+	switch {
+	case state.Mode != "combat" && IsAttackAction(decision.Action):
+		result, confirmed = s.attackFromScene(state, progress.Location, resolver, decision)
+	case state.Mode == "combat" && IsAttackAction(decision.Action) && decision.TargetID != "" &&
+		decision.TargetID != s.combatEncounter(state, progress.Location).ID:
+		result, confirmed = rejected("wrong_combat_target", "Эта цель не участвует в текущем бою.")
+	case hasOption(scene, decision.Action):
+		result, confirmed = s.apply(state, &progress, resolver, decision.Action, input)
+	default:
+		result, confirmed = s.resolveUnlisted(state, progress.Location, decision.Action, input)
+	}
+	if result.Status == game.StatusResolved {
 		s.applyEvents(state, &progress, &result)
-	} else {
-		result, confirmed = s.resolveUnlisted(state, progress.Location, action, input)
 	}
 	if progress.Ending != "" {
 		confirmed += " " + s.Endings[progress.Ending]
@@ -164,7 +178,7 @@ func (s *Story) apply(state *game.State, progress *domain.AdventureProgress, res
 	facts := state.World.Facts
 	ok := game.Result{Status: game.StatusResolved, Outcome: "applied"}
 	if state.Mode == "combat" {
-		enemy := s.combatEncounter(state)
+		enemy := s.combatEncounter(state, progress.Location)
 		result, message := combatAction(state, resolver, enemy.opponent(facts), action)
 		return finishCombat(state, enemy, result, message)
 	}
@@ -377,6 +391,9 @@ func finishCombat(state *game.State, enemy encounter, result game.Result, messag
 	switch {
 	case state.Hero.HP <= 0:
 		state.World.Facts["hero_fallen"] = true
+		if enemy.sceneFight {
+			state.World.Facts["scene_fight_hero_fallen"] = true
+		}
 	case actor != nil && actor.HP <= 0:
 		defeatFact := enemy.DefeatFact
 		if defeatFact == "" {
