@@ -174,6 +174,7 @@ type ConsumableSpec struct {
 
 // Дальности в футах взяты из SRD 5.1. Их перевод в игровые зоны пока не задан.
 var itemDefs = map[string]ItemDef{
+	"bell_clapper": {Name: "Язык колокола"},
 	"scale_mail": {
 		Name: "Чешуйчатый доспех",
 		Equipment: &EquipmentSpec{Slot: "body", Armor: &ArmorSpec{

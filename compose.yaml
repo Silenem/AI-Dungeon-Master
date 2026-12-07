@@ -12,6 +12,7 @@ services:
       - postgres-data:/var/lib/postgresql/data
       - ./backend/DataBase/migrations/000001_init_schema.up.sql:/docker-entrypoint-initdb.d/010_init.sql:ro
       - ./backend/DataBase/migrations/000003_character_sheet.up.sql:/docker-entrypoint-initdb.d/030_character_sheet.sql:ro
+      - ./backend/DataBase/migrations/000004_scenarios.up.sql:/docker-entrypoint-initdb.d/040_scenarios.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U dungeon -d dungeon"]
       interval: 5s
@@ -51,6 +52,10 @@ services:
       REDIS_URL: redis://redis:6379/0
       ELASTICSEARCH_URL: http://elasticsearch:9200
       COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      AIDM_MASTER_MODE: ${AIDM_MASTER_MODE:-scripted}
+      AIDM_ROUTERAI_TEST_USER: ${AIDM_ROUTERAI_TEST_USER:-}
+      AIDM_ROUTERAI_KEY_PATH: ${AIDM_ROUTERAI_KEY_PATH:-}
+      AIDM_ROUTERAI_REQUEST_LIMIT: ${AIDM_ROUTERAI_REQUEST_LIMIT:-}
     volumes:
       - ./backend/bin/aidm-api:/app/aidm-api:ro
     depends_on:

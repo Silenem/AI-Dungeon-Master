@@ -190,6 +190,7 @@ func (s *State) SaveInto(snapshot domain.Snapshot) (domain.Snapshot, error) {
 		return domain.Snapshot{}, err
 	}
 	snapshot.Combat = s.Combat
+	snapshot.Mode = s.Mode
 	return snapshot, nil
 }
 

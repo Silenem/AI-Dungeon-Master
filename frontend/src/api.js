@@ -23,7 +23,9 @@ export async function api(path, { method = 'GET', signal, body } = {}) {
   }
   if (!response.ok) {
     const error = await response.json().catch(() => null);
-    throw new Error(error?.error || 'Не удалось связаться с сервером.');
+    const failure = new Error(error?.error || 'Не удалось связаться с сервером.');
+    failure.status = response.status;
+    throw failure;
   }
   return response.status === 204 ? null : response.json();
 }

@@ -20,6 +20,7 @@ type SearchStore interface {
 	EnsureIndex(ctx context.Context) error
 	IndexFragment(ctx context.Context, fragment *domain.MemoryFragment) error
 	UpdateLinks(ctx context.Context, fragment *domain.MemoryFragment) error
+	LinkNext(ctx context.Context, id, next string) error
 	SearchMemory(ctx context.Context, sessionID uuid.UUID, query string, limit int) ([]*domain.MemoryFragment, error)
 }
 
@@ -59,7 +60,9 @@ func (s *elasticStore) EnsureIndex(ctx context.Context) error {
 				"scenario_version": {"type": "integer"},
 				"turn_no": {"type": "long"},
 				"game_day": {"type": "integer"},
-				"summary": {"type": "text"},
+			"summary": {"type": "text"},
+			"rationale": {"type": "text"},
+			"theses": {"type": "text"},
 				"entity_ids": {"type": "keyword"},
 				"event_ids": {"type": "keyword"},
 				"prev_id": {"type": "keyword"},
@@ -81,7 +84,25 @@ func (s *elasticStore) EnsureIndex(ctx context.Context) error {
 	defer createRes.Body.Close()
 
 	if createRes.IsError() {
-		return fmt.Errorf("failed to create index: %s", createRes.String())
+		response := createRes.String()
+		if createRes.StatusCode == 400 && strings.Contains(response, `"type":"resource_already_exists_exception"`) {
+			return nil
+		}
+		return fmt.Errorf("failed to create index: %s", response)
+	}
+	return nil
+}
+
+func (s *elasticStore) LinkNext(ctx context.Context, id, next string) error {
+	body, _ := json.Marshal(map[string]any{"doc": map[string]string{"next_id": next}})
+	req := esapi.UpdateRequest{Index: IndexName, DocumentID: id, Body: bytes.NewReader(body), Refresh: "wait_for"}
+	res, err := req.Do(ctx, s.client)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.IsError() && res.StatusCode != 404 {
+		return fmt.Errorf("link memory: %s", res.String())
 	}
 	return nil
 }

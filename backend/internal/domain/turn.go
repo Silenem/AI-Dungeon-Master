@@ -8,12 +8,18 @@ import (
 
 // Turn — игровой ход.
 type Turn struct {
-	RequestID   uuid.UUID       `json:"request_id"`
-	TurnNo      int64           `json:"turn_no"`
-	GameDay     int             `json:"game_day"`
-	PlayerInput json.RawMessage `json:"player_input"`
-	Result      json.RawMessage `json:"result"`
-	Narration   *string         `json:"narration"`
+	RequestID   uuid.UUID        `json:"request_id"`
+	TurnNo      int64            `json:"turn_no"`
+	GameDay     int              `json:"game_day"`
+	PlayerInput json.RawMessage  `json:"player_input"`
+	Result      json.RawMessage  `json:"result"`
+	Narration   *string          `json:"narration"`
+	Checkpoint  *StoryCheckpoint `json:"checkpoint,omitempty"`
+}
+
+type StoryCheckpoint struct {
+	Rationale string   `json:"rationale,omitempty"`
+	Theses    []string `json:"theses"`
 }
 
 // NewTurn — конструктор хода по player_input.

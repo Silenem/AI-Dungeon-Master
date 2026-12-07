@@ -1,0 +1,141 @@
+package adventure
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+
+	data "github.com/Silenem/AI-Dungeon-Master/backend/DataBase"
+	"github.com/Silenem/AI-Dungeon-Master/backend/internal/domain"
+	"github.com/Silenem/AI-Dungeon-Master/backend/internal/game"
+)
+
+type Story struct {
+	Metadata     domain.Scenario        `json:"-"`
+	Start        string                 `json:"start"`
+	InitialFacts map[string]bool        `json:"initial_facts"`
+	Locations    map[string]location    `json:"locations"`
+	Objects      map[string]sceneObject `json:"objects"`
+	Dialogue     map[string][]sceneLine `json:"dialogue"`
+	Checks       map[string]sceneCheck  `json:"checks"`
+	Encounter    encounter              `json:"encounter"`
+	Events       []domain.GlobalEvent   `json:"global_events"`
+	Endings      map[string]string      `json:"endings"`
+	KnownFacts   map[string]string      `json:"known_facts"`
+	Messages     map[string]string      `json:"messages"`
+	rules        game.Rules
+}
+
+type location struct {
+	Title       string        `json:"title"`
+	Description string        `json:"description"`
+	Variants    []sceneLine   `json:"variants"`
+	Options     []sceneOption `json:"options"`
+}
+
+func (l location) describe(facts map[string]bool) string {
+	for _, line := range l.Variants {
+		if line.When.Match(facts) {
+			return line.Text
+		}
+	}
+	return l.Description
+}
+
+type sceneLine struct {
+	When domain.FactConditions `json:"when"`
+	Text string                `json:"text"`
+	Set  []string              `json:"set"`
+}
+
+type sceneOption struct {
+	Option
+	When   domain.FactConditions `json:"when"`
+	Object string                `json:"object"`
+	Class  string                `json:"class"`
+}
+
+type sceneObject struct {
+	Item       string `json:"item"`
+	PickupFact string `json:"pickup_fact"`
+	PickupText string `json:"pickup_text"`
+}
+
+type sceneCheck struct {
+	Target      string         `json:"target"`
+	Ability     string         `json:"ability"`
+	DC          int            `json:"dc"`
+	Tool        string         `json:"tool"`
+	Spell       string         `json:"spell"`
+	SuccessFact string         `json:"success_fact"`
+	Cost        *game.CostRule `json:"cost"`
+}
+
+type encounter struct {
+	ID          string     `json:"id"`
+	Name        string     `json:"name"`
+	Actor       game.Actor `json:"actor"`
+	Reach       int        `json:"reach"`
+	Movement    int        `json:"movement"`
+	DamageSides int        `json:"damage_sides"`
+	DamageBonus int        `json:"damage_bonus"`
+}
+
+func (e encounter) opponent() game.Opponent {
+	return game.Opponent{
+		ID: e.ID, Name: e.Name, Actor: e.Actor, Reach: e.Reach, Movement: e.Movement,
+		Damage: data.Dice{Count: 1, Sides: e.DamageSides}, DamageBonus: e.DamageBonus,
+	}
+}
+
+func Load(row *domain.Scenario) (*Story, error) {
+	var story Story
+	if err := json.Unmarshal(row.Definition, &story); err != nil {
+		return nil, fmt.Errorf("decode scenario definition: %w", err)
+	}
+	if story.Start == "" || story.Locations[story.Start].Title == "" || len(story.Events) == 0 ||
+		story.Encounter.Actor.HP < 1 || story.Encounter.DamageSides < 2 || !game.ValidID(story.Encounter.ID) {
+		return nil, errors.New("scenario requires an opening location, an encounter and global events")
+	}
+	story.Metadata = *row
+	story.Metadata.Definition = nil
+	story.rules.Checks = make(map[game.ActionKey]game.CheckRule)
+	for id, check := range story.Checks {
+		story.rules.Checks[game.ActionKey{ActionID: id, TargetID: check.Target}] = game.CheckRule{
+			Ability: check.Ability, DC: check.DC, RequiresTool: check.Tool != "",
+			SuccessFact: check.SuccessFact, SuccessWithCost: check.Cost,
+		}
+	}
+	return &story, nil
+}
+
+func (s *Story) Known(state *game.State) []string {
+	facts := []string{}
+	for _, id := range slices.Sorted(maps.Keys(s.KnownFacts)) {
+		if state.World.Facts[id] {
+			facts = append(facts, s.KnownFacts[id])
+		}
+	}
+	return facts
+}
+
+func (s *Story) applyEvents(state *game.State, progress *domain.AdventureProgress, result *game.Result) {
+	for _, event := range s.Events {
+		facts := state.World.Facts
+		key := "event:" + event.ID
+		if facts[key] || !event.Conditions.Match(facts) {
+			continue
+		}
+		facts[key] = true
+		for _, fact := range event.Effects.Set {
+			facts[fact] = true
+		}
+		result.Changes = append(result.Changes, game.Change{Kind: "global_event", FactID: event.ID})
+		if event.Effects.Ending != "" {
+			progress.Ending = event.Effects.Ending
+			return
+		}
+	}
+}

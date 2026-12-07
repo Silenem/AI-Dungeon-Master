@@ -25,6 +25,7 @@ type Store interface {
 }
 
 const stateTTL = 24 * time.Hour
+const dueAdventures = "adventures:pending-saves"
 
 var (
 	ErrStaleRevision = errors.New("active session revision did not advance")
@@ -44,7 +45,22 @@ func NewRedisStore(addr, password string, db int) Store {
 	return &redisStore{client: rdb}
 }
 
+// AdventureStore uses the same Redis connection as the HTTP server.
+type AdventureStore struct{ *redisStore }
+
+func NewAdventureStore(client *redis.Client) *AdventureStore {
+	return &AdventureStore{&redisStore{client: client}}
+}
+
 func (s *redisStore) SaveActiveSession(ctx context.Context, session *domain.ActiveSession) error {
+	return s.saveActiveSession(ctx, session, false)
+}
+
+func (s *AdventureStore) SaveAdventureTurn(ctx context.Context, session *domain.ActiveSession) error {
+	return s.saveActiveSession(ctx, session, true)
+}
+
+func (s *redisStore) saveActiveSession(ctx context.Context, session *domain.ActiveSession, queueSave bool) error {
 	if session == nil || session.SessionID == uuid.Nil || session.CharacterID == uuid.Nil {
 		return errors.New("active session requires a session and character UUID")
 	}
@@ -71,7 +87,61 @@ func (s *redisStore) SaveActiveSession(ctx context.Context, session *domain.Acti
 		case !errors.Is(err, redis.Nil):
 			return err
 		}
-		return setState(ctx, tx, key, data)
+		_, err = tx.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
+			pipe.Set(ctx, key, data, stateTTL)
+			if queueSave {
+				pipe.ZAddNX(ctx, dueAdventures, redis.Z{
+					Score: float64(time.Now().Add(20 * time.Second).Unix()), Member: session.SessionID.String(),
+				})
+			}
+			return nil
+		})
+		return err
+	})
+}
+
+func (s *AdventureStore) Due(ctx context.Context) ([]string, error) {
+	return s.client.ZRangeByScore(ctx, dueAdventures, &redis.ZRangeBy{
+		Min: "-inf", Max: fmt.Sprint(time.Now().Unix()), Count: 25,
+	}).Result()
+}
+
+func (s *AdventureStore) ScheduleSave(ctx context.Context, id uuid.UUID) error {
+	return s.client.ZAdd(ctx, dueAdventures, redis.Z{Score: float64(time.Now().Unix()), Member: id.String()}).Err()
+}
+
+// AcknowledgeSave keeps any turns committed after the PostgreSQL snapshot.
+func (s *AdventureStore) AcknowledgeSave(ctx context.Context, id uuid.UUID, revision, throughTurn int64) error {
+	key := fmt.Sprintf("session:%s:state", id)
+	return s.watchState(ctx, key, func(tx *redis.Tx) error {
+		session, err := decodeState(tx.Get(ctx, key), id)
+		if err != nil && !errors.Is(err, redis.Nil) {
+			return err
+		}
+		var data []byte
+		if session != nil {
+			pending := session.PendingMemory[:0]
+			for _, turn := range session.PendingMemory {
+				if turn.TurnNo > throughTurn {
+					pending = append(pending, turn)
+				}
+			}
+			session.PendingMemory = pending
+			data, err = json.Marshal(session)
+			if err != nil {
+				return err
+			}
+		}
+		_, err = tx.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
+			if session != nil {
+				pipe.Set(ctx, key, data, stateTTL)
+			}
+			if session == nil || session.Revision <= revision {
+				pipe.ZRem(ctx, dueAdventures, id.String())
+			}
+			return nil
+		})
+		return err
 	})
 }
 
@@ -135,6 +205,7 @@ func (s *redisStore) ReleaseRequest(ctx context.Context, sessionID, requestID uu
 			return nil
 		}
 		session.ActiveRequestID = nil
+		session.RequestUntil = time.Time{}
 		data, err := json.Marshal(session)
 		if err != nil {
 			return err

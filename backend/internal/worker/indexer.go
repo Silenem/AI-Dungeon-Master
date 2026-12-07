@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"strings"
 	"time"
 
 	stored "github.com/Silenem/AI-Dungeon-Master/backend/DataBase"
@@ -56,10 +57,17 @@ func (w *IndexerWorker) processBatch(ctx context.Context) {
 		log.Printf("Failed to fetch outbox: %v", err)
 		return
 	}
+	if len(tasks) == 0 {
+		return
+	}
+	if err := w.esStore.EnsureIndex(ctx); err != nil {
+		log.Printf("Prepare adventure memory index: %v", err)
+		return
+	}
 
 	for _, task := range tasks {
 		turn := task.Payload
-		if turn.Narration == nil {
+		if turn.Checkpoint == nil && turn.Narration == nil {
 			continue
 		}
 
@@ -76,13 +84,28 @@ func (w *IndexerWorker) processBatch(ctx context.Context) {
 			ScenarioVersion: session.ScenarioVersion,
 			TurnNo:          task.TurnNo,
 			GameDay:         turn.GameDay,
-			Summary:         *turn.Narration,
+		}
+		if turn.Checkpoint != nil {
+			fragment.Rationale = turn.Checkpoint.Rationale
+			fragment.Theses = turn.Checkpoint.Theses
+			fragment.Summary = strings.Join(fragment.Theses, " ")
+		} else {
+			fragment.Summary = *turn.Narration
+		}
+		if task.TurnNo > 1 {
+			fragment.LinkPrev(fmt.Sprintf("%s:%d", task.SessionID, task.TurnNo-1))
 		}
 
 		// 2. Индексируем в Elasticsearch.
 		if err := w.esStore.IndexFragment(ctx, fragment); err != nil {
 			log.Printf("Failed to index fragment %s: %v", fragment.ID, err)
 			continue // Оставляем в outbox для ретрая
+		}
+		if fragment.PrevID != nil {
+			if err := w.esStore.LinkNext(ctx, *fragment.PrevID, fragment.ID); err != nil {
+				log.Printf("Failed to link memory %s: %v", fragment.ID, err)
+				continue
+			}
 		}
 
 		if err := w.outbox.MarkOutboxProcessed(ctx, task.SessionID, task.TurnNo); err != nil {

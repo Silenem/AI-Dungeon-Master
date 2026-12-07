@@ -30,9 +30,9 @@ type CheckRule struct {
 }
 
 type CostRule struct {
-	Minimum int
-	Fact    string
-	Message string
+	Minimum int    `json:"minimum"`
+	Fact    string `json:"fact"`
+	Message string `json:"message"`
 }
 
 type InteractionRule struct {

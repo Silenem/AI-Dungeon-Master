@@ -11,6 +11,8 @@ type MemoryFragment struct {
 	TurnNo          int64     `json:"turn_no"`
 	GameDay         int       `json:"game_day"`
 	Summary         string    `json:"summary"`
+	Rationale       string    `json:"rationale,omitempty"`
+	Theses          []string  `json:"theses,omitempty"`
 	EntityIDs       []string  `json:"entity_ids"`
 	EventIDs        []string  `json:"event_ids"`
 	PrevID          *string   `json:"prev_id"` // Nullable (указатель)

@@ -12,8 +12,9 @@ import (
 )
 
 type gameDataAPI struct {
-	accounts *accountAPI
-	store    *postgres.Storage
+	accounts   *accountAPI
+	store      *postgres.Storage
+	adventures *adventureAPI
 }
 
 type characterResponse struct {
@@ -149,6 +150,10 @@ func (a *gameDataAPI) session(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		writeError(w, http.StatusServiceUnavailable, "Не удалось загрузить прохождение.")
 	default:
+		if playable(session) {
+			a.adventures.writeView(w, r, session, http.StatusOK)
+			return
+		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"id": session.ID, "character_id": session.CharacterID,
 			"scenario_id": session.ScenarioID, "scenario_version": session.ScenarioVersion,

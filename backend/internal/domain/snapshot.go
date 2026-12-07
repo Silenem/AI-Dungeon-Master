@@ -36,13 +36,20 @@ func (c *Combat) UnmarshalJSON(data []byte) error {
 
 // Snapshot — состояние героя и мира.
 type Snapshot struct {
-	SchemaVersion int             `json:"schema_version"`
-	Hero          json.RawMessage `json:"hero"`
-	World         json.RawMessage `json:"world"`
-	Mode          string          `json:"mode"`
-	ZeroHPMode    string          `json:"zero_hp_mode"`
-	Combat        *Combat         `json:"combat"` // nil, если не в бою (nullable)
-	LastTurn      *Turn           `json:"last_turn"`
+	SchemaVersion int                `json:"schema_version"`
+	Hero          json.RawMessage    `json:"hero"`
+	World         json.RawMessage    `json:"world"`
+	Mode          string             `json:"mode"`
+	ZeroHPMode    string             `json:"zero_hp_mode"`
+	Combat        *Combat            `json:"combat"` // nil, если не в бою (nullable)
+	LastTurn      *Turn              `json:"last_turn"`
+	Adventure     *AdventureProgress `json:"adventure,omitempty"`
+	RecentTurns   []*Turn            `json:"recent_turns,omitempty"`
+}
+
+type AdventureProgress struct {
+	Location string `json:"location"`
+	Ending   string `json:"ending,omitempty"`
 }
 
 func (s *Snapshot) UnmarshalJSON(data []byte) error {

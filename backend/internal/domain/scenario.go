@@ -1,21 +1,42 @@
 package domain
 
-import "errors"
+import "encoding/json"
 
 // GlobalEvent — глобальное событие сценария.
 type GlobalEvent struct {
-	ID         string      `json:"id"`
-	Title      string      `json:"title"`
-	Conditions interface{} `json:"conditions"`
-	Effects    interface{} `json:"effects"`
+	ID         string          `json:"id"`
+	Conditions FactConditions  `json:"conditions"`
+	Effects    ScenarioEffects `json:"effects"`
 }
 
-// CheckConditions — проверка условий (заглушка под бизнес-логику).
-func (e *GlobalEvent) CheckConditions(session *ActiveSession) (bool, error) {
-	if e.Conditions == nil {
-		return false, errors.New("no conditions defined")
+type FactConditions struct {
+	All  []string `json:"all"`
+	Any  []string `json:"any"`
+	None []string `json:"none"`
+}
+
+func (c FactConditions) Match(facts map[string]bool) bool {
+	for _, key := range c.All {
+		if !facts[key] {
+			return false
+		}
 	}
-	return false, errors.New("global event rules are not connected")
+	for _, key := range c.None {
+		if facts[key] {
+			return false
+		}
+	}
+	for _, key := range c.Any {
+		if facts[key] {
+			return true
+		}
+	}
+	return len(c.Any) == 0
+}
+
+type ScenarioEffects struct {
+	Set    []string `json:"set"`
+	Ending string   `json:"ending"`
 }
 
 type VersionedEntity struct {
@@ -26,8 +47,8 @@ type VersionedEntity struct {
 // Scenario — описание сценария приключения.
 type Scenario struct {
 	VersionedEntity
-	Title        string          `json:"title"`
-	Opening      string          `json:"opening"`
-	InitialFacts map[string]bool `json:"initial_facts"`
-	GlobalEvents []GlobalEvent   `json:"global_events"`
+	Title       string          `json:"title"`
+	Opening     string          `json:"opening"`
+	Description string          `json:"description"`
+	Definition  json.RawMessage `json:"definition,omitempty"`
 }

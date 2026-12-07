@@ -1,0 +1,51 @@
+.adventure-start,
+.adventure-input {
+  display: grid;
+  gap: 0.6rem;
+  justify-items: start;
+}
+
+.adventure-start select,
+.adventure-input textarea {
+  width: 100%;
+  padding: 0.65rem;
+  border: 1px solid currentColor;
+  border-radius: 0.45rem;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+
+.adventure-start select { max-width: 24rem; color-scheme: dark; }
+.light .adventure-start select { color-scheme: light; }
+.adventure-input textarea { resize: vertical; }
+
+.adventure-header {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.adventure-header h1 { margin-bottom: 0.25rem; }
+.adventure-header p { margin-top: 0; }
+.adventure-layout { display: grid; grid-template-columns: minmax(0, 3fr) minmax(13rem, 1fr); gap: 1rem; }
+.adventure-story, .adventure-hero { min-width: 0; align-self: start; }
+.adventure-hero h2, .adventure-opening { margin-top: 0; }
+.adventure-hero dl div { display: flex; justify-content: space-between; gap: 0.5rem; }
+.adventure-hero dd { margin: 0; }
+.adventure-hero ul { padding-left: 1.1rem; }
+.adventure-transcript { list-style: none; padding: 0; margin: 0; }
+.adventure-turn { border-top: 1px solid color-mix(in srgb, currentColor 20%, transparent); margin-top: 1rem; }
+.adventure-turn p { overflow-wrap: anywhere; }
+.adventure-player strong { margin-right: 0.35rem; }
+.adventure-rolls { padding-left: 1.15rem; font-size: 0.9rem; }
+.adventure-options { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-block: 0.75rem; }
+.adventure-input, .adventure-ending, .adventure details { margin-top: 1rem; }
+.adventure summary { cursor: pointer; }
+.adventure-ending { border-top: 1px solid currentColor; }
+
+@media (max-width: 740px) {
+  .adventure-layout { grid-template-columns: minmax(0, 1fr); }
+}
