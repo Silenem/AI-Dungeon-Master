@@ -62,6 +62,15 @@ func (s *Story) PromptWorld(snapshot domain.Snapshot, state *game.State) WorldFr
 		frame.Objects = currentLines(place.Objects, facts)
 		frame.Clues = currentLines(s.Context.Clues, facts)
 		frame.Issue = s.objective(facts)
+		if progress.Location == "tavern" && facts["tavern_brawl"] {
+			frame.NPCs = append(frame.NPCs, "После потасовки трактирщик отказывается наливать герою.")
+		}
+		if progress.Location == "tavern" && facts["tavern_lingered"] {
+			frame.View = joinState(frame.View, "За ставнями усилился дождь.")
+		}
+		if progress.Location == "well" && facts["well_rope_lowered"] {
+			frame.Objects = append(frame.Objects, "Конец верёвки спущен в колодец.")
+		}
 	} else {
 		// Saved v1 adventures retain their authored facts.
 		frame.View = scene.describe(facts)

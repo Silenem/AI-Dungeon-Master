@@ -56,14 +56,17 @@ func run() error {
 	adventures := &adventureAPI{accounts: app, db: store, cache: sessionredis.NewAdventureStore(cache), memory: memory}
 	switch os.Getenv("AIDM_MASTER_MODE") {
 	case "", "scripted":
-	case "routerai":
-		limit, err := strconv.Atoi(os.Getenv("AIDM_ROUTERAI_REQUEST_LIMIT"))
-		if err != nil {
-			return errors.New("RouterAI requires a request limit")
-		}
-		adventures.paidUser, err = uuid.Parse(os.Getenv("AIDM_ROUTERAI_TEST_USER"))
-		if err != nil || adventures.paidUser == uuid.Nil {
-			return errors.New("RouterAI trial requires a designated test user")
+	case "routerai", "routerai-trial":
+		limit := 0
+		if os.Getenv("AIDM_MASTER_MODE") == "routerai-trial" {
+			limit, err = strconv.Atoi(os.Getenv("AIDM_ROUTERAI_REQUEST_LIMIT"))
+			if err != nil || limit < 1 {
+				return errors.New("RouterAI trial requires a positive request limit")
+			}
+			adventures.paidUser, err = uuid.Parse(os.Getenv("AIDM_ROUTERAI_TEST_USER"))
+			if err != nil || adventures.paidUser == uuid.Nil {
+				return errors.New("RouterAI trial requires a designated test user")
+			}
 		}
 		adventures.router, err = llm.NewRouterAI(os.Getenv("AIDM_ROUTERAI_KEY_PATH"), cache, limit)
 		if err != nil {

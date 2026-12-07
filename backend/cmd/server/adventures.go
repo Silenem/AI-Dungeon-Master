@@ -295,7 +295,7 @@ func (a *adventureAPI) turn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var master adventure.Master = adventure.ScriptedMaster{}
-	if a.router != nil && userID == a.paidUser {
+	if a.router != nil && (a.paidUser == uuid.Nil || userID == a.paidUser) {
 		master = a.router
 	}
 	var decision adventure.Decision
@@ -305,13 +305,13 @@ func (a *adventureAPI) turn(w http.ResponseWriter, r *http.Request) {
 		decision.Action = input.Command
 		decision.Rationale = "Команда героя доступна в текущем боевом ходу."
 	}
-	if errors.Is(err, llm.ErrRouterLimit) {
-		writeError(w, 429, "Лимит запросов пробного прогона исчерпан.")
-		return
-	}
 	if err != nil {
+		if errors.Is(err, llm.ErrRouterLimit) {
+			writeError(w, 429, "Лимит автоматизированного прогона исчерпан.")
+			return
+		}
 		log.Printf("adventure judge: %v", err)
-		writeError(w, 502, "Мастер пока не смог разобрать действие. Ход можно отправить снова.")
+		writeError(w, 502, "Мастер временно недоступен. Этот ход можно отправить снова.")
 		return
 	}
 	combatBefore := active.State.Combat != nil
@@ -331,12 +331,12 @@ func (a *adventureAPI) turn(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 		}
-		turnContext.Details = story.AvailableDetails(next, state.World.Facts)
-		narration, err = master.Narrate(ctx, turnContext, result)
-		if err != nil {
-			log.Printf("adventure narration uses confirmed Go outcome: %v", err)
-			narration = adventure.Narration{Text: result.Confirmed}
-		}
+	}
+	turnContext.Details = story.AvailableDetails(next, state.World.Facts)
+	if generated, narrateErr := master.Narrate(ctx, turnContext, result); narrateErr != nil {
+		log.Printf("adventure narration uses confirmed Go outcome: %v", narrateErr)
+	} else {
+		narration = generated
 	}
 	text := clipped(narration.Text, 1700)
 	rawResult, err := json.Marshal(result)

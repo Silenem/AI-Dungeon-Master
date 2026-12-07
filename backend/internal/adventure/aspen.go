@@ -98,6 +98,7 @@ func (s *Story) Describe(snapshot domain.Snapshot, state *game.State) Scene {
 		}
 		if state.Combat != nil && state.Combat.ActionAvailable {
 			add("attack", "Атакую "+target+" оружием")
+			add("attack_unarmed", "Бью "+target+" кулаком")
 			if state.Hero.ClassID == data.ClassMystic {
 				add("cast_fire", "Применяю Огненный снаряд на "+target)
 				add("cast_ice", "Применяю Луч холода на "+target)
@@ -113,15 +114,15 @@ func (s *Story) Describe(snapshot domain.Snapshot, state *game.State) Scene {
 		add("end_turn", "Завершаю боевой ход")
 		return scene
 	}
-	if s.Metadata.Version >= 5 {
-		scene.Objective = s.objective(state.World.Facts)
-	}
 	for _, option := range place.Options {
 		if option.When.Match(state.World.Facts) &&
 			(option.Object == "" || state.World.Objects[option.Object].Item != nil) &&
 			(option.Class == "" || option.Class == state.Hero.ClassID) {
 			scene.Options = append(scene.Options, option.Option)
 		}
+	}
+	if s.Metadata.Version >= 5 {
+		addOpenSceneOptions(&scene, progress.Location)
 	}
 	if inventoryItem(state, "healing_potion") != nil && state.Hero.HP < heroMaxHP(state.Hero) {
 		add("drink", "Пью зелье лечения")
@@ -142,13 +143,14 @@ func (s *Story) Resolve(snapshot domain.Snapshot, state *game.State, action, inp
 	progress := *snapshot.Adventure
 	snapshot.Adventure = &progress
 	scene := s.Describe(snapshot, state)
-	allowed := slices.ContainsFunc(scene.Options, func(option Option) bool { return option.ID == action })
-	result := game.Clarify("unknown_approach", "Уточни, чего ты хочешь добиться и каким способом.")
-	confirmed := result.Message
-	if allowed {
+	var result game.Result
+	var confirmed string
+	if hasOption(scene, action) {
 		resolver := game.Resolver{Rules: s.rules, RollDie: roll}
 		result, confirmed = s.apply(state, &progress, resolver, action, input)
 		s.applyEvents(state, &progress, &result)
+	} else {
+		result, confirmed = s.resolveUnlisted(state, progress.Location, action, input)
 	}
 	if progress.Ending != "" {
 		confirmed += " " + s.Endings[progress.Ending]
@@ -166,6 +168,9 @@ func (s *Story) apply(state *game.State, progress *domain.AdventureProgress, res
 		result, message := combatAction(state, resolver, enemy.opponent(facts), action)
 		return finishCombat(state, enemy, result, message)
 	}
+	if result, message, handled := s.applyOpenScene(state, progress, resolver, action, input); handled {
+		return result, message
+	}
 	for _, line := range s.Dialogue[action] {
 		if line.When.Match(facts) {
 			for _, fact := range line.Set {
@@ -176,7 +181,14 @@ func (s *Story) apply(state *game.State, progress *domain.AdventureProgress, res
 	}
 	if strings.HasPrefix(action, "go_") {
 		progress.Location = strings.TrimPrefix(action, "go_")
-		return ok, s.Locations[progress.Location].describe(facts)
+		description := s.Locations[progress.Location].describe(facts)
+		if progress.Location == "well" && strings.Contains(normalized(input), "бензин") {
+			description += " Бензина здесь нет, и герой не приносил его с собой."
+		}
+		if progress.Location == "square" && strings.Contains(normalized(input), "бочк") {
+			description = "Хозяин придерживает бочку: «Бочкой не угощаю». Герой выходит без неё. " + description
+		}
+		return ok, description
 	}
 	if enemy, ok := s.Encounters[action]; ok {
 		return startCombat(state, resolver, enemy)
@@ -242,7 +254,7 @@ func (s *Story) apply(state *game.State, progress *domain.AdventureProgress, res
 			return result, "Герой выпивает зелье и восстанавливает здоровье."
 		}
 	}
-	return rejected("unknown_action", "Выбери действие, доступное в этой сцене.")
+	return rejected("unknown_action", "Обстановка не позволяет выполнить это действие здесь.")
 }
 
 func startCombat(state *game.State, resolver game.Resolver, enemy encounter) (game.Result, string) {
@@ -316,6 +328,8 @@ func combatAction(state *game.State, resolver game.Resolver, enemy game.Opponent
 			}
 		}
 		result = resolver.Attack(state, game.AttackArgs{Kind: kind, TargetID: enemy.ID, SourceID: id.String(), Hands: hands})
+	case "attack_unarmed":
+		result = resolver.Attack(state, game.AttackArgs{Kind: "unarmed", TargetID: enemy.ID, SourceID: "unarmed"})
 	case "cast_fire", "cast_ice":
 		spell := "fire_bolt"
 		if action == "cast_ice" {

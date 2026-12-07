@@ -39,6 +39,17 @@ func (r Resolver) Attack(s *State, args AttackArgs) Result {
 	if args.Kind == "magic" {
 		return r.magicAttack(s, args, target, feet)
 	}
+	if args.Kind == "unarmed" {
+		if args.SourceID != "unarmed" || args.Hands != 0 || args.PreferredAbility != "" {
+			return Rejected("invalid_unarmed_attack", "Для удара без оружия выбери только противника.")
+		}
+		if feet > 5 {
+			return Rejected("target_out_of_reach", "Для удара кулаком цель должна быть вплотную.")
+		}
+		bonus := s.Hero.Attributes.Modifier(s.Hero.Strength)
+		return r.resolveAttack(target, "strength", []Modifier{{SourceID: "strength", Value: bonus}},
+			[]Modifier{{SourceID: "unarmed", Value: max(0, 1+bonus)}}, items.Dice{}, "bludgeoning", false)
+	}
 	if args.Kind != "melee" && args.Kind != "ranged" {
 		return Rejected("unknown_attack", "Укажите ближнюю, дальнюю или магическую атаку.")
 	}

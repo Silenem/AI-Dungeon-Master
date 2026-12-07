@@ -4,6 +4,8 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/Silenem/AI-Dungeon-Master/backend/internal/domain"
 )
@@ -71,6 +73,23 @@ type Decision struct {
 	domain.StoryCheckpoint
 }
 
+// Generated narration supplements the verified outcome and never mutates state.
+func ComposeGeneratedNarration(outcome Outcome, text string) Narration {
+	text = strings.TrimSpace(text)
+	if utf8.RuneCountInString(text) > 900 ||
+		strings.ContainsFunc(text, func(r rune) bool { return r != '\n' && unicode.IsControl(r) }) ||
+		strings.Contains(normalized(text), "чего ты хочешь добиться") {
+		text = ""
+	}
+	if text == "" || text == outcome.Confirmed {
+		return Narration{Text: outcome.Confirmed}
+	}
+	if outcome.Outcome == Improvised || outcome.Reason == "scene_limit" {
+		return Narration{Text: text}
+	}
+	return Narration{Text: outcome.Confirmed + "\n\n" + text}
+}
+
 type ScriptedMaster struct{}
 
 func (ScriptedMaster) Judge(_ context.Context, turn TurnContext) (Decision, error) {
@@ -79,6 +98,9 @@ func (ScriptedMaster) Judge(_ context.Context, turn TurnContext) (Decision, erro
 		if input == normalized(option.Example) {
 			return scriptedDecision(option.ID), nil
 		}
+	}
+	if action := localIntent(turn.Scene, input); action != "" {
+		return scriptedDecision(action), nil
 	}
 	switch {
 	case strings.Contains(input, "письм") && (strings.Contains(input, "чита") || strings.Contains(input, "вскрыв")):
@@ -92,7 +114,7 @@ func (ScriptedMaster) Judge(_ context.Context, turn TurnContext) (Decision, erro
 	case strings.Contains(input, "вылом") && strings.Contains(input, "двер"):
 		return scriptedDecision("force_door"), nil
 	}
-	return scriptedDecision("clarify"), nil
+	return scriptedDecision("improvise"), nil
 }
 
 func scriptedDecision(action string) Decision {
