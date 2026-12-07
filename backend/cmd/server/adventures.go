@@ -320,6 +320,8 @@ func (a *adventureAPI) turn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	turnContext.Scene = story.Describe(next, state)
+	turnContext.Scene.Options = nil
+	turnContext.Known = story.Known(state)
 	narration, err := master.Narrate(ctx, turnContext, result)
 	if err != nil {
 		log.Printf("adventure narration uses confirmed Go outcome: %v", err)
@@ -375,11 +377,11 @@ func (a *adventureAPI) turnContext(ctx context.Context, story *adventure.Story, 
 	turn := adventure.TurnContext{Input: input, Scene: story.Describe(active.State, state), Known: story.Known(state), Recent: []string{}, Memory: []string{}}
 	recent := active.State.RecentTurns
 	for _, item := range recent[max(0, len(recent)-3):] {
-		if item.Checkpoint != nil && len(item.Checkpoint.Theses) > 0 {
-			turn.Known = append(turn.Known, clipped(item.Checkpoint.Theses[len(item.Checkpoint.Theses)-1], 230))
-		}
 		public := presentTurn(item)
-		turn.Recent = append(turn.Recent, clipped(public.Text, 100)+" → "+clipped(public.Narration, 180))
+		if item.Checkpoint != nil && len(item.Checkpoint.Theses) > 0 {
+			confirmed := item.Checkpoint.Theses[len(item.Checkpoint.Theses)-1]
+			turn.Recent = append(turn.Recent, clipped(public.Text, 100)+" → "+clipped(confirmed, 230))
+		}
 	}
 	search, cancel := context.WithTimeout(ctx, 1100*time.Millisecond)
 	defer cancel()

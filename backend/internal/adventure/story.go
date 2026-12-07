@@ -118,6 +118,15 @@ func (s *Story) Known(state *game.State) []string {
 			facts = append(facts, s.KnownFacts[id])
 		}
 	}
+	for _, id := range slices.Sorted(maps.Keys(s.Locations)) {
+		for _, line := range s.Locations[id].Variants {
+			// A matched variant describes a change the hero has brought about.
+			if line.When.Match(state.World.Facts) {
+				facts = append(facts, line.Text)
+				break
+			}
+		}
+	}
 	return facts
 }
 

@@ -65,6 +65,14 @@ func TestBellReturnedThroughStoredGlobalEvents(t *testing.T) {
 			t.Fatalf("%s: %+v", action, result)
 		}
 	}
+	historical, err := game.LoadState(id, snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	openDoor := "Дверь кладовой открыта. Под половицей виден сундук."
+	if !historical.World.Facts["storehouse_open"] || !slices.Contains(story.Known(historical), openDoor) {
+		t.Fatal("the current door state must be available to the narrator after leaving the house")
+	}
 	next, ending := runAction(t, story, id, snapshot, "ring_bell", nil)
 	if ending.Ending != "bell_rite" || snapshot.Adventure.Ending != "" {
 		t.Fatalf("ending or immutable source snapshot is wrong: %+v", ending)
