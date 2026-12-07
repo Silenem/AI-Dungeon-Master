@@ -16,7 +16,7 @@ import (
 
 const (
 	ID      = "aspen-ford"
-	Version = 3
+	Version = 4
 )
 
 type Option struct {
@@ -330,6 +330,8 @@ func combatAction(state *game.State, resolver game.Resolver, enemy game.Opponent
 		return result, "Атака не попала в противника."
 	case "hit", "critical_hit":
 		return result, "Атака попала. Противник получил урон."
+	case "used":
+		return result, "Герой выпивает зелье и восстанавливает здоровье."
 	default:
 		return result, "Действие выполнено. Бой продолжается."
 	}
