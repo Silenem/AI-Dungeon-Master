@@ -10,7 +10,7 @@ import (
 	"github.com/google/uuid"
 )
 
-func TestSearchKeepsQuotedTextWithinSession(t *testing.T) {
+func TestSearchRecallsRelevantThesisFromAnOlderTurn(t *testing.T) {
 	address := os.Getenv("AIDM_TEST_ELASTIC_URL")
 	if address == "" {
 		t.Skip("set AIDM_TEST_ELASTIC_URL to use a disposable Elasticsearch instance")
@@ -25,19 +25,32 @@ func TestSearchKeepsQuotedTextWithinSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	session, other := uuid.New(), uuid.New()
-	for _, id := range []uuid.UUID{session, other} {
-		err := store.IndexFragment(ctx, &domain.MemoryFragment{
-			ID: id.String() + ":1", SessionID: id, TurnNo: 1, Summary: `Найден ключ "дозорного"`,
-		})
+	for _, fragment := range []*domain.MemoryFragment{
+		{ID: session.String() + ":1", SessionID: session, TurnNo: 1,
+			Summary: "Мост закрыт. Король убит игроком. Стража покинула престол.",
+			Theses:  []string{"Мост закрыт.", "Король убит игроком.", "Стража покинула престол."}},
+		{ID: session.String() + ":2", SessionID: session, TurnNo: 2,
+			Summary: "Короля видели позже."},
+		{ID: other.String() + ":1", SessionID: other, TurnNo: 1,
+			Summary: "Короля видели во дворце."},
+	} {
+		err := store.IndexFragment(ctx, fragment)
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
-	hits, err := store.SearchMemory(ctx, session, `"дозорного"`, 10)
+	hit, err := store.SearchMemory(ctx, session, `Что стало с "королём"?`, "Тронный зал", 2)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(hits) != 1 || hits[0].ID != session.String()+":1" {
-		t.Fatalf("unexpected hits: %+v", hits)
+	if hit == nil || hit.Fragment.ID != session.String()+":1" || hit.Thesis != "Король убит игроком." {
+		t.Fatalf("unexpected memory: %+v", hit)
+	}
+	hit, err = store.SearchMemory(ctx, session, "Осматриваю дворец", "Стража", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hit == nil || hit.Fragment.ID != session.String()+":1" || hit.Thesis != "" {
+		t.Fatalf("a match for the scene must not add an unrelated thesis: %+v", hit)
 	}
 }

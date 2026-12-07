@@ -18,8 +18,13 @@ type TurnContext struct {
 	Scene   Scene
 	World   WorldFrame
 	Recent  []string
-	Memory  []string
+	Memory  *RecalledTurn
 	Details []Detail
+}
+
+type RecalledTurn struct {
+	Outcome string `json:"outcome"`
+	Thesis  string `json:"thesis,omitempty"`
 }
 
 type Detail struct {

@@ -320,8 +320,16 @@ func (a *adventureAPI) turn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	narration := adventure.Narration{Text: result.Confirmed}
+	var newClue string
 	if result.Status == game.StatusResolved {
+		previousClues := turnContext.World.Clues
 		turnContext.World = story.PromptWorld(next, state)
+		for _, clue := range turnContext.World.Clues {
+			if !slices.Contains(previousClues, clue) {
+				newClue = clipped(clue, 150)
+				break
+			}
+		}
 		turnContext.Details = story.AvailableDetails(next, state.World.Facts)
 		narration, err = master.Narrate(ctx, turnContext, result)
 		if err != nil {
@@ -339,8 +347,12 @@ func (a *adventureAPI) turn(w http.ResponseWriter, r *http.Request) {
 	completed := domain.NewTurn(input.RequestID, active.Revision+1, 1, rawInput)
 	completed.Result, completed.Narration, completed.DetailID = rawResult, &text, narration.DetailID
 	completed.Checkpoint = &domain.StoryCheckpoint{Rationale: clipped(decision.Rationale, 180)}
+	if newClue != "" && newClue != result.Confirmed {
+		completed.Checkpoint.Theses = append(completed.Checkpoint.Theses, newClue)
+	}
 	for _, thesis := range decision.Theses[:min(len(decision.Theses), 2)] {
-		if thesis = clipped(thesis, 150); thesis != "" {
+		thesis = clipped(thesis, 150)
+		if thesis != "" && thesis != result.Confirmed && !slices.Contains(completed.Checkpoint.Theses, thesis) {
 			completed.Checkpoint.Theses = append(completed.Checkpoint.Theses, thesis)
 		}
 	}
@@ -385,14 +397,16 @@ func (a *adventureAPI) turnContext(ctx context.Context, story *adventure.Story, 
 			turn.Recent = append(turn.Recent, clipped(public.Text, 70)+" → "+clipped(confirmed, 155))
 		}
 	}
+	if len(recent) <= 2 {
+		return turn
+	}
 	search, cancel := context.WithTimeout(ctx, 1100*time.Millisecond)
 	defer cancel()
-	memories, err := a.memory.SearchMemory(search, active.SessionID, clipped(input+" "+turn.Scene.Title, 170), 1)
-	if err == nil {
-		for _, memory := range memories {
-			if len(memory.Theses) > 0 && memory.TurnNo < active.Revision-1 {
-				turn.Memory = append(turn.Memory, clipped(memory.Theses[len(memory.Theses)-1], 125))
-			}
+	hit, err := a.memory.SearchMemory(search, active.SessionID, clipped(input, 170), turn.Scene.Title, recent[len(recent)-2].TurnNo)
+	if err == nil && hit != nil && len(hit.Fragment.Theses) > 0 {
+		turn.Memory = &adventure.RecalledTurn{
+			Outcome: clipped(hit.Fragment.Theses[len(hit.Fragment.Theses)-1], 115),
+			Thesis:  clipped(hit.Thesis, 80),
 		}
 	}
 	return turn

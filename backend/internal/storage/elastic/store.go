@@ -5,7 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/Silenem/AI-Dungeon-Master/backend/internal/domain"
 
@@ -21,7 +24,12 @@ type SearchStore interface {
 	IndexFragment(ctx context.Context, fragment *domain.MemoryFragment) error
 	UpdateLinks(ctx context.Context, fragment *domain.MemoryFragment) error
 	LinkNext(ctx context.Context, id, next string) error
-	SearchMemory(ctx context.Context, sessionID uuid.UUID, query string, limit int) ([]*domain.MemoryFragment, error)
+	SearchMemory(ctx context.Context, sessionID uuid.UUID, input, scene string, beforeTurn int64) (*MemoryHit, error)
+}
+
+type MemoryHit struct {
+	Fragment *domain.MemoryFragment
+	Thesis   string
 }
 
 type elasticStore struct {
@@ -162,16 +170,31 @@ func (s *elasticStore) UpdateLinks(ctx context.Context, fragment *domain.MemoryF
 	return nil
 }
 
-func (s *elasticStore) SearchMemory(ctx context.Context, sessionID uuid.UUID, query string, limit int) ([]*domain.MemoryFragment, error) {
-	if sessionID == uuid.Nil || limit < 1 || limit > 100 {
-		return nil, fmt.Errorf("memory search needs a session UUID and a limit between 1 and 100")
+func (s *elasticStore) SearchMemory(ctx context.Context, sessionID uuid.UUID, input, scene string, beforeTurn int64) (*MemoryHit, error) {
+	if sessionID == uuid.Nil || beforeTurn <= 1 {
+		return nil, fmt.Errorf("memory search needs a session UUID and a turn cutoff greater than 1")
 	}
+	words := strings.FieldsFunc(input, func(character rune) bool { return !unicode.IsLetter(character) && !unicode.IsDigit(character) })
+	words = slices.DeleteFunc(words, func(word string) bool { return utf8.RuneCountInString(word) < 4 })
+	query := map[string]any{"query": strings.Join(words, " "), "fuzziness": "AUTO", "prefix_length": 2}
 	queryBody, err := json.Marshal(map[string]any{
-		"size": limit,
+		"size": 1,
 		"query": map[string]any{"bool": map[string]any{
-			"filter": map[string]any{"term": map[string]any{"session_id": sessionID}},
-			"must":   map[string]any{"match": map[string]any{"summary": query}},
+			"filter": []any{
+				map[string]any{"term": map[string]any{"session_id": sessionID}},
+				map[string]any{"range": map[string]any{"turn_no": map[string]any{"lt": beforeTurn}}},
+			},
+			"should": []any{
+				map[string]any{"match": map[string]any{"summary": query}},
+				map[string]any{"match": map[string]any{"summary": scene}},
+			},
+			"minimum_should_match": 1,
 		}},
+		"highlight": map[string]any{"fields": map[string]any{"theses": map[string]any{
+			"number_of_fragments": 0,
+			"order":               "score",
+			"highlight_query":     map[string]any{"match": map[string]any{"theses": query}},
+		}}},
 	})
 	if err != nil {
 		return nil, err
@@ -194,8 +217,11 @@ func (s *elasticStore) SearchMemory(ctx context.Context, sessionID uuid.UUID, qu
 	var result struct {
 		Hits *struct {
 			Hits []struct {
-				ID     string                 `json:"_id"`
-				Source *domain.MemoryFragment `json:"_source"`
+				ID        string                 `json:"_id"`
+				Source    *domain.MemoryFragment `json:"_source"`
+				Highlight struct {
+					Theses []string `json:"theses"`
+				} `json:"highlight"`
 			} `json:"hits"`
 		} `json:"hits"`
 	}
@@ -206,14 +232,26 @@ func (s *elasticStore) SearchMemory(ctx context.Context, sessionID uuid.UUID, qu
 	if result.Hits == nil {
 		return nil, fmt.Errorf("memory search response did not contain hits")
 	}
-	fragments := make([]*domain.MemoryFragment, 0, len(result.Hits.Hits))
-	for _, hit := range result.Hits.Hits {
-		if hit.Source == nil || hit.Source.SessionID != sessionID {
-			return nil, fmt.Errorf("invalid memory fragment in search results")
-		}
-		hit.Source.ID = hit.ID
-		fragments = append(fragments, hit.Source)
+	if len(result.Hits.Hits) == 0 {
+		return nil, nil
 	}
-
-	return fragments, nil
+	hit := result.Hits.Hits[0]
+	if hit.Source == nil || hit.Source.SessionID != sessionID || hit.Source.TurnNo >= beforeTurn {
+		return nil, fmt.Errorf("invalid memory fragment in search results")
+	}
+	hit.Source.ID = hit.ID
+	memory := &MemoryHit{Fragment: hit.Source}
+	// The last entry is the confirmed outcome. Select a distinct thesis from the same document.
+	theses := hit.Source.Theses
+	if len(theses) > 1 {
+		withoutHighlight := strings.NewReplacer("<em>", "", "</em>", "")
+		for _, highlighted := range hit.Highlight.Theses {
+			thesis := withoutHighlight.Replace(highlighted)
+			if thesis != theses[len(theses)-1] && slices.Contains(theses[:len(theses)-1], thesis) {
+				memory.Thesis = thesis
+				break
+			}
+		}
+	}
+	return memory, nil
 }
