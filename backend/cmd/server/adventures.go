@@ -208,12 +208,13 @@ func writeAdventureView(w http.ResponseWriter, code int, story *adventure.Story,
 	for _, recent := range active.State.RecentTurns {
 		turns = append(turns, presentTurn(recent))
 	}
+	scene := story.Describe(active.State, state)
 	writeJSON(w, code, map[string]any{
 		"id": active.SessionID, "character_id": active.CharacterID, "scenario_id": story.Metadata.ID,
 		"title": story.Metadata.Title, "opening": story.Metadata.Opening, "status": active.Status,
-		"revision": active.Revision, "scene": story.Describe(active.State, state),
+		"revision": active.Revision, "scene": scene,
 		"ending": story.Endings[active.State.Adventure.Ending], "turns": turns,
-		"combat": state.Combat, "opponent": story.Encounter.Name, "hero": map[string]any{
+		"combat": state.Combat, "opponent": scene.Opponent, "hero": map[string]any{
 			"hp": hero.HP, "max_hp": heroSheet.MaxHP(), "level": hero.Level, "stats": hero.Attributes,
 			"inventory": gear.Display(), "spell_slots": hero.SpellSlots,
 		},
@@ -358,12 +359,12 @@ func (a *adventureAPI) turn(w http.ResponseWriter, r *http.Request) {
 	}
 	completed.Checkpoint.Theses = append(completed.Checkpoint.Theses, result.Confirmed)
 	next.RecentTurns = append(next.RecentTurns, completed)
-	next.RecentTurns = next.RecentTurns[max(0, len(next.RecentTurns)-20):]
+	next.RecentTurns = next.RecentTurns[max(0, len(next.RecentTurns)-80):]
 	active.State = next
 	active.PendingMemory = append(active.PendingMemory, completed)
 	if result.Ending != "" {
 		active.Status = "completed"
-		if result.Ending == "hero_defeated" {
+		if state.Hero.HP <= 0 {
 			active.Status = "failed"
 		}
 	}

@@ -16,6 +16,7 @@ services:
       - ./backend/DataBase/migrations/000005_aspen_world.up.sql:/docker-entrypoint-initdb.d/050_aspen_world.sql:ro
       - ./backend/DataBase/migrations/000006_aspen_voice.up.sql:/docker-entrypoint-initdb.d/060_aspen_voice.sql:ro
       - ./backend/DataBase/migrations/000007_aspen_reveal.up.sql:/docker-entrypoint-initdb.d/070_aspen_reveal.sql:ro
+      - ./backend/DataBase/migrations/000008_aspen_inquest.up.sql:/docker-entrypoint-initdb.d/080_aspen_inquest.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U dungeon -d dungeon"]
       interval: 5s

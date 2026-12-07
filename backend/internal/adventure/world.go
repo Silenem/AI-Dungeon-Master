@@ -61,9 +61,7 @@ func (s *Story) PromptWorld(snapshot domain.Snapshot, state *game.State) WorldFr
 		frame.NPCs = currentLines(place.NPCs, facts)
 		frame.Objects = currentLines(place.Objects, facts)
 		frame.Clues = currentLines(s.Context.Clues, facts)
-		if issues := currentLines(s.Context.Issues, facts); len(issues) != 0 {
-			frame.Issue = issues[0]
-		}
+		frame.Issue = s.objective(facts)
 	} else {
 		// Saved v1 adventures retain their authored facts.
 		frame.View = scene.describe(facts)
@@ -80,20 +78,30 @@ func (s *Story) PromptWorld(snapshot domain.Snapshot, state *game.State) WorldFr
 		frame.Hero = joinState(frame.Hero, "есть воровские инструменты")
 	}
 	if state.Mode == "combat" && state.Combat != nil {
+		opponent := s.combatEncounter(state)
 		frame.Hero = joinState(frame.Hero, fmt.Sprintf("хиты: %d/%d", hero.HP, heroMaxHP(hero)))
-		key := state.HeroID + ":" + s.Encounter.ID
+		key := state.HeroID + ":" + opponent.ID
 		zones := map[string]string{"adjacent": "вплотную", "near": "рядом", "far": "далеко"}
 		zone := zones[state.Combat.DistanceZones[key]]
 		if zone == "" {
 			zone = "дистанция неизвестна"
 		}
 		condition := "невредим"
-		if enemy := state.World.Actors[s.Encounter.ID]; enemy != nil && enemy.HP < enemy.MaxHP {
+		if enemy := state.World.Actors[opponent.ID]; enemy != nil && enemy.HP < enemy.MaxHP {
 			condition = "ранен"
 		}
-		frame.Combat = fmt.Sprintf("раунд %d, %s %s, %s", state.Combat.Round, s.Encounter.Name, condition, zone)
+		frame.Combat = fmt.Sprintf("раунд %d, %s %s, %s", state.Combat.Round, opponent.Name, condition, zone)
 	}
 	return frame
+}
+
+func (s *Story) objective(facts map[string]bool) string {
+	for _, issue := range s.Context.Issues {
+		if issue.When.Match(facts) {
+			return issue.Text
+		}
+	}
+	return ""
 }
 
 func joinState(first, second string) string {

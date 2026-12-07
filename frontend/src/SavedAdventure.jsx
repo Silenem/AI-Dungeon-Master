@@ -163,6 +163,7 @@ function Adventure({ initial }) {
             </section>
           ) : (
             <>
+              {session.scene.objective && <p className="adventure-objective">{session.scene.objective}</p>}
               {session.combat ? (
                 <div className="adventure-options" aria-label="Команды боя">
                   {session.scene.options.map(option => (

@@ -14,7 +14,12 @@ import (
 
 func testStory(t *testing.T) *Story {
 	t.Helper()
-	migration, err := os.ReadFile("../../DataBase/migrations/000004_scenarios.up.sql")
+	return testStoryFromMigration(t, "000004_scenarios.up.sql", 1)
+}
+
+func testStoryFromMigration(t *testing.T, name string, version int) *Story {
+	t.Helper()
+	migration, err := os.ReadFile("../../DataBase/migrations/" + name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -22,7 +27,7 @@ func testStory(t *testing.T) *Story {
 	if len(parts) != 3 {
 		t.Fatal("migration must seed the versioned story definition")
 	}
-	story, err := Load(&domain.Scenario{Definition: parts[1]})
+	story, err := Load(&domain.Scenario{VersionedEntity: domain.VersionedEntity{ID: ID, Version: version}, Definition: parts[1]})
 	if err != nil {
 		t.Fatal(err)
 	}

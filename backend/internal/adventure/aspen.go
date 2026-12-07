@@ -16,7 +16,7 @@ import (
 
 const (
 	ID      = "aspen-ford"
-	Version = 4
+	Version = 5
 )
 
 type Option struct {
@@ -27,7 +27,9 @@ type Option struct {
 type Scene struct {
 	Title       string   `json:"title"`
 	Description string   `json:"description"`
+	Objective   string   `json:"objective,omitempty"`
 	Options     []Option `json:"options"`
+	Opponent    string   `json:"-"`
 }
 
 type Outcome struct {
@@ -78,22 +80,27 @@ func (s *Story) Describe(snapshot domain.Snapshot, state *game.State) Scene {
 		return scene
 	}
 	add := func(id, example string) { scene.Options = append(scene.Options, Option{id, example}) }
-	enemy := s.Encounter
 	if state.Mode == "combat" {
+		enemy := s.combatEncounter(state)
+		scene.Opponent = enemy.Name
+		target, approach := "противника", "Подхожу вплотную"
+		if enemy.ID == "klim" {
+			target, approach = "Клима", "Подхожу к Климу вплотную"
+		}
 		if state.Combat != nil && state.Combat.MovementLeft > 0 {
 			feet := state.World.DistanceFeet[state.HeroID+":"+enemy.ID]
 			if feet > 5 {
-				add("move_close", "Подхожу к Климу вплотную")
+				add("move_close", approach)
 			}
 			if feet < 60 {
-				add("move_back", "Отхожу от Клима")
+				add("move_back", "Отхожу от "+target)
 			}
 		}
 		if state.Combat != nil && state.Combat.ActionAvailable {
-			add("attack", "Атакую Клима оружием")
+			add("attack", "Атакую "+target+" оружием")
 			if state.Hero.ClassID == data.ClassMystic {
-				add("cast_fire", "Применяю Огненный снаряд на Клима")
-				add("cast_ice", "Применяю Луч холода на Клима")
+				add("cast_fire", "Применяю Огненный снаряд на "+target)
+				add("cast_ice", "Применяю Луч холода на "+target)
 				add("heal_spell", "Применяю Лечение ран на себя")
 			}
 			if inventoryItem(state, "healing_potion") != nil {
@@ -105,6 +112,9 @@ func (s *Story) Describe(snapshot domain.Snapshot, state *game.State) Scene {
 		}
 		add("end_turn", "Завершаю боевой ход")
 		return scene
+	}
+	if s.Metadata.Version >= 5 {
+		scene.Objective = s.objective(state.World.Facts)
 	}
 	for _, option := range place.Options {
 		if option.When.Match(state.World.Facts) &&
@@ -151,7 +161,11 @@ func (s *Story) Resolve(snapshot domain.Snapshot, state *game.State, action, inp
 func (s *Story) apply(state *game.State, progress *domain.AdventureProgress, resolver game.Resolver, action, input string) (game.Result, string) {
 	facts := state.World.Facts
 	ok := game.Result{Status: game.StatusResolved, Outcome: "applied"}
-	enemy := s.Encounter.opponent()
+	if state.Mode == "combat" {
+		enemy := s.combatEncounter(state)
+		result, message := combatAction(state, resolver, enemy.opponent(facts), action)
+		return finishCombat(state, enemy, result, message)
+	}
 	for _, line := range s.Dialogue[action] {
 		if line.When.Match(facts) {
 			for _, fact := range line.Set {
@@ -164,13 +178,10 @@ func (s *Story) apply(state *game.State, progress *domain.AdventureProgress, res
 		progress.Location = strings.TrimPrefix(action, "go_")
 		return ok, s.Locations[progress.Location].describe(facts)
 	}
-	switch action {
-	case "observe":
-		return ok, s.Locations[progress.Location].describe(facts)
-	case "force_door", "pick_lock", "freeze_lock":
-		return s.openStorehouse(state, resolver, action, input)
-	case "take_clapper", "take_tools", "take_potion":
-		target := strings.TrimPrefix(action, "take_")
+	if enemy, ok := s.Encounters[action]; ok {
+		return startCombat(state, resolver, enemy)
+	}
+	if target, ok := strings.CutPrefix(action, "take_"); ok {
 		result := resolver.Interact(state, game.InteractArgs{ActionID: "pick_up", TargetID: target})
 		if result.Status != game.StatusResolved {
 			return result, result.Message
@@ -180,6 +191,12 @@ func (s *Story) apply(state *game.State, progress *domain.AdventureProgress, res
 			facts[object.PickupFact] = true
 		}
 		return result, object.PickupText
+	}
+	switch action {
+	case "observe":
+		return ok, s.Locations[progress.Location].describe(facts)
+	case "force_door", "pick_lock", "freeze_lock":
+		return s.openStorehouse(state, resolver, action, input)
 	case "ring_bell":
 		id := inventoryItem(state, "bell_clapper")
 		if id == nil {
@@ -209,15 +226,9 @@ func (s *Story) apply(state *game.State, progress *domain.AdventureProgress, res
 		}
 		return result, s.Messages["rite_failed"]
 	case "start_fight":
-		result := resolver.StartCombat(state, enemy)
-		if result.Status == game.StatusResolved {
-			facts["klim_called"] = true
-		}
-		message := s.Messages["fight"]
-		if result.Message != "" {
-			message += " " + result.Message
-		}
-		return finishCombat(state, enemy.ID, result, message)
+		enemy := s.Encounter
+		enemy.StartText = s.Messages["fight"]
+		return startCombat(state, resolver, enemy)
 	case "drink":
 		if state.Mode != "combat" {
 			id := inventoryItem(state, "healing_potion")
@@ -231,8 +242,18 @@ func (s *Story) apply(state *game.State, progress *domain.AdventureProgress, res
 			return result, "Герой выпивает зелье и восстанавливает здоровье."
 		}
 	}
-	result, message := combatAction(state, resolver, enemy, action)
-	return finishCombat(state, enemy.ID, result, message)
+	return rejected("unknown_action", "Выбери действие, доступное в этой сцене.")
+}
+
+func startCombat(state *game.State, resolver game.Resolver, enemy encounter) (game.Result, string) {
+	result := resolver.StartCombat(state, enemy.opponent(state.World.Facts))
+	if result.Status != game.StatusResolved {
+		return result, result.Message
+	}
+	if enemy.ID == "klim" {
+		state.World.Facts["klim_called"] = true
+	}
+	return finishCombat(state, enemy, result, strings.TrimSpace(enemy.StartText+" "+result.Message))
 }
 
 func rejected(code, message string) (game.Result, string) {
@@ -337,16 +358,21 @@ func combatAction(state *game.State, resolver game.Resolver, enemy game.Opponent
 	}
 }
 
-func finishCombat(state *game.State, enemyID string, result game.Result, message string) (game.Result, string) {
-	actor := state.World.Actors[enemyID]
+func finishCombat(state *game.State, enemy encounter, result game.Result, message string) (game.Result, string) {
+	actor := state.World.Actors[enemy.ID]
 	switch {
 	case state.Hero.HP <= 0:
 		state.World.Facts["hero_fallen"] = true
 	case actor != nil && actor.HP <= 0:
-		state.World.Facts["klim_defeated"] = true
+		defeatFact := enemy.DefeatFact
+		if defeatFact == "" {
+			defeatFact = "klim_defeated"
+		}
+		state.World.Facts[defeatFact] = true
+		message = strings.TrimSpace(message + " " + enemy.VictoryText)
+	default:
+		return result, message
 	}
-	if state.World.Facts["hero_fallen"] || state.World.Facts["klim_defeated"] {
-		state.Combat, state.Mode = nil, "story"
-	}
+	state.Combat, state.Mode = nil, "story"
 	return result, message
 }

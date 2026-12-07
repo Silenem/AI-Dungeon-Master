@@ -21,6 +21,7 @@ type Story struct {
 	Dialogue     map[string][]sceneLine  `json:"dialogue"`
 	Checks       map[string]sceneCheck   `json:"checks"`
 	Encounter    encounter               `json:"encounter"`
+	Encounters   map[string]encounter    `json:"encounters"`
 	Events       []domain.GlobalEvent    `json:"global_events"`
 	Endings      map[string]string       `json:"endings"`
 	KnownFacts   map[string]string       `json:"known_facts"`
@@ -83,13 +84,40 @@ type encounter struct {
 	Movement    int        `json:"movement"`
 	DamageSides int        `json:"damage_sides"`
 	DamageBonus int        `json:"damage_bonus"`
+	StartText   string     `json:"start_text"`
+	VictoryText string     `json:"victory_text"`
+	DefeatFact  string     `json:"defeat_fact"`
+	Preparation *struct {
+		When       domain.FactConditions `json:"when"`
+		Movement   int                   `json:"movement"`
+		ArmorClass int                   `json:"armor_class"`
+	} `json:"preparation"`
 }
 
-func (e encounter) opponent() game.Opponent {
+func (e encounter) opponent(facts map[string]bool) game.Opponent {
+	if e.Preparation != nil && e.Preparation.When.Match(facts) {
+		e.Actor.ArmorClass = e.Preparation.ArmorClass
+		e.Movement = e.Preparation.Movement
+	}
 	return game.Opponent{
 		ID: e.ID, Name: e.Name, Actor: e.Actor, Reach: e.Reach, Movement: e.Movement,
 		Damage: data.Dice{Count: 1, Sides: e.DamageSides}, DamageBonus: e.DamageBonus,
 	}
+}
+
+func (s *Story) combatEncounter(state *game.State) encounter {
+	if state.Combat != nil {
+		for _, enemy := range s.Encounters {
+			if slices.Contains(state.Combat.InitiativeOrder, enemy.ID) {
+				return enemy
+			}
+		}
+	}
+	return s.Encounter
+}
+
+func (e encounter) valid() bool {
+	return e.Actor.HP > 0 && e.DamageSides >= 2 && game.ValidID(e.ID)
 }
 
 func Load(row *domain.Scenario) (*Story, error) {
@@ -98,8 +126,15 @@ func Load(row *domain.Scenario) (*Story, error) {
 		return nil, fmt.Errorf("decode scenario definition: %w", err)
 	}
 	if story.Start == "" || story.Locations[story.Start].Title == "" || len(story.Events) == 0 ||
-		story.Encounter.Actor.HP < 1 || story.Encounter.DamageSides < 2 || !game.ValidID(story.Encounter.ID) {
+		(len(story.Encounters) == 0 && !story.Encounter.valid()) {
 		return nil, errors.New("scenario requires an opening location, an encounter and global events")
+	}
+	enemyIDs := make(map[string]bool)
+	for action, enemy := range story.Encounters {
+		if !enemy.valid() || enemyIDs[enemy.ID] || enemy.DefeatFact == "" || enemy.StartText == "" {
+			return nil, fmt.Errorf("invalid encounter for %s", action)
+		}
+		enemyIDs[enemy.ID] = true
 	}
 	story.Metadata = *row
 	story.Metadata.Definition = nil

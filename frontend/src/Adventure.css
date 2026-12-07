@@ -41,6 +41,7 @@
 .adventure-turn p { overflow-wrap: anywhere; }
 .adventure-player strong { margin-right: 0.35rem; }
 .adventure-rolls { padding-left: 1.15rem; font-size: 0.9rem; }
+.adventure-objective { border-inline-start: 2px solid currentColor; padding-inline-start: 0.75rem; }
 .adventure-options { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-block: 0.75rem; }
 .adventure-input, .adventure-ending, .adventure details { margin-top: 1rem; }
 .adventure summary { cursor: pointer; }
