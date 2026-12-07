@@ -1,6 +1,6 @@
 INSERT INTO scenarios (id, version, title, opening, description, definition)
 SELECT id, 3, title, opening, description,
-       jsonb_set(definition, '{dialogue}', definition->'dialogue' || patch->'dialogue')
+       jsonb_set(definition, '{dialogue}', (definition->'dialogue') || (patch->'dialogue'))
        || jsonb_build_object('narration_details', patch->'narration_details')
 FROM scenarios
 CROSS JOIN (SELECT $voice$
