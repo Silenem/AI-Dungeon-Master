@@ -13,19 +13,20 @@ import (
 )
 
 type Story struct {
-	Metadata     domain.Scenario        `json:"-"`
-	Start        string                 `json:"start"`
-	InitialFacts map[string]bool        `json:"initial_facts"`
-	Locations    map[string]location    `json:"locations"`
-	Objects      map[string]sceneObject `json:"objects"`
-	Dialogue     map[string][]sceneLine `json:"dialogue"`
-	Checks       map[string]sceneCheck  `json:"checks"`
-	Encounter    encounter              `json:"encounter"`
-	Events       []domain.GlobalEvent   `json:"global_events"`
-	Endings      map[string]string      `json:"endings"`
-	KnownFacts   map[string]string      `json:"known_facts"`
-	Messages     map[string]string      `json:"messages"`
-	Context      contextRules           `json:"world_context"`
+	Metadata     domain.Scenario         `json:"-"`
+	Start        string                  `json:"start"`
+	InitialFacts map[string]bool         `json:"initial_facts"`
+	Locations    map[string]location     `json:"locations"`
+	Objects      map[string]sceneObject  `json:"objects"`
+	Dialogue     map[string][]sceneLine  `json:"dialogue"`
+	Checks       map[string]sceneCheck   `json:"checks"`
+	Encounter    encounter               `json:"encounter"`
+	Events       []domain.GlobalEvent    `json:"global_events"`
+	Endings      map[string]string       `json:"endings"`
+	KnownFacts   map[string]string       `json:"known_facts"`
+	Messages     map[string]string       `json:"messages"`
+	Context      contextRules            `json:"world_context"`
+	Details      map[string][]detailRule `json:"narration_details"`
 	rules        game.Rules
 }
 

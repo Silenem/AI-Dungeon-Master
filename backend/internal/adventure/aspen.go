@@ -16,7 +16,7 @@ import (
 
 const (
 	ID      = "aspen-ford"
-	Version = 2
+	Version = 3
 )
 
 type Option struct {

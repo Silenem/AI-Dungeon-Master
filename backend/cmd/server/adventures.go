@@ -319,16 +319,17 @@ func (a *adventureAPI) turn(w http.ResponseWriter, r *http.Request) {
 		adventureUnavailable(w, "resolve turn", err)
 		return
 	}
-	narration := result.Confirmed
+	narration := adventure.Narration{Text: result.Confirmed}
 	if result.Status == game.StatusResolved {
 		turnContext.World = story.PromptWorld(next, state)
+		turnContext.Details = story.AvailableDetails(next, state.World.Facts)
 		narration, err = master.Narrate(ctx, turnContext, result)
 		if err != nil {
 			log.Printf("adventure narration uses confirmed Go outcome: %v", err)
-			narration = result.Confirmed
+			narration = adventure.Narration{Text: result.Confirmed}
 		}
 	}
-	narration = clipped(narration, 1700)
+	text := clipped(narration.Text, 1700)
 	rawResult, err := json.Marshal(result)
 	if err != nil {
 		adventureUnavailable(w, "encode turn", err)
@@ -336,7 +337,7 @@ func (a *adventureAPI) turn(w http.ResponseWriter, r *http.Request) {
 	}
 	rawInput, _ := json.Marshal(map[string]string{"text": input.Text})
 	completed := domain.NewTurn(input.RequestID, active.Revision+1, 1, rawInput)
-	completed.Result, completed.Narration = rawResult, &narration
+	completed.Result, completed.Narration, completed.DetailID = rawResult, &text, narration.DetailID
 	completed.Checkpoint = &domain.StoryCheckpoint{Rationale: clipped(decision.Rationale, 180)}
 	for _, thesis := range decision.Theses[:min(len(decision.Theses), 2)] {
 		if thesis = clipped(thesis, 150); thesis != "" {

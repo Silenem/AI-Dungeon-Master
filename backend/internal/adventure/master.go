@@ -2,6 +2,7 @@ package adventure
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/Silenem/AI-Dungeon-Master/backend/internal/domain"
@@ -9,15 +10,55 @@ import (
 
 type Master interface {
 	Judge(ctx context.Context, turn TurnContext) (Decision, error)
-	Narrate(ctx context.Context, turn TurnContext, result Outcome) (string, error)
+	Narrate(ctx context.Context, turn TurnContext, result Outcome) (Narration, error)
 }
 
 type TurnContext struct {
-	Input  string
-	Scene  Scene
-	World  WorldFrame
-	Recent []string
-	Memory []string
+	Input   string
+	Scene   Scene
+	World   WorldFrame
+	Recent  []string
+	Memory  []string
+	Details []Detail
+}
+
+type Detail struct {
+	ID   string `json:"id"`
+	Text string `json:"text"`
+}
+
+type detailRule struct {
+	Detail
+	When domain.FactConditions `json:"when"`
+}
+
+type Narration struct {
+	Text     string
+	DetailID string
+}
+
+func ComposeNarration(result Outcome, options []Detail, id string) Narration {
+	for _, detail := range options {
+		if detail.ID == id {
+			return Narration{Text: result.Confirmed + " " + detail.Text, DetailID: id}
+		}
+	}
+	return Narration{Text: result.Confirmed}
+}
+
+func (s *Story) AvailableDetails(snapshot domain.Snapshot, facts map[string]bool) []Detail {
+	if snapshot.Adventure == nil || snapshot.Adventure.Ending != "" {
+		return nil
+	}
+	recent := snapshot.RecentTurns
+	recent = recent[max(0, len(recent)-5):]
+	var options []Detail
+	for _, entry := range s.Details[snapshot.Adventure.Location] {
+		if entry.When.Match(facts) && !slices.ContainsFunc(recent, func(turn *domain.Turn) bool { return turn.DetailID == entry.ID }) {
+			options = append(options, entry.Detail)
+		}
+	}
+	return options
 }
 
 type Decision struct {
@@ -57,6 +98,6 @@ func normalized(text string) string {
 	return strings.ToLower(strings.Trim(strings.TrimSpace(text), "!?.,"))
 }
 
-func (ScriptedMaster) Narrate(_ context.Context, _ TurnContext, result Outcome) (string, error) {
-	return result.Confirmed, nil
+func (ScriptedMaster) Narrate(_ context.Context, _ TurnContext, result Outcome) (Narration, error) {
+	return Narration{Text: result.Confirmed}, nil
 }
