@@ -70,7 +70,7 @@ export default function App() {
         <Route path="/my_characters" element={<MyCharacters />} />
         <Route path="/characters" element={<Navigate to="/my_characters" replace />} />
         <Route path="/create_character" element={<CreateCharacter />} />
-        <Route path="/characters/new" element={<Navigate to="/create_character" replace />} />
+        <Route path="/characters/new" element={<CreateCharacter />} />
         <Route path="/characters/:id" element={<CharacterDetails />} />
         <Route path="/stories" element={<StorySelect />} />
         <Route path="/play" element={<Navigate to="/stories" replace />} />

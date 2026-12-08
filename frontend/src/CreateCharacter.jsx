@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, STAT_LABELS } from './api.js';
 import CharacterSheet from './CharacterSheet.jsx';
 import { useResource } from './useResource.js';
@@ -7,6 +7,11 @@ import './CreateCharacter.css';
 
 export default function CreateCharacter() {
   const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const scenarioId = params.get('scenario');
+  const planAdventure = params.has('onboarding') || Boolean(scenarioId);
+  const adventureParams = new URLSearchParams(scenarioId ? { scenario: scenarioId } : {});
+  const cancelPath = scenarioId ? '/stories?' + adventureParams : '/my_characters';
   const { data: classes, error: loadError } = useResource('/classes');
   const [name, setName] = useState('');
   const [classId, setClassId] = useState('');
@@ -29,7 +34,12 @@ export default function CreateCharacter() {
         method: 'POST',
         body: { name: name.trim(), class_id: selected.id, backstory },
       });
-      navigate('/characters/' + character.id, { replace: true });
+      if (planAdventure) {
+        adventureParams.set('character', character.id);
+        navigate('/stories?' + adventureParams, { replace: true });
+      } else {
+        navigate('/characters/' + character.id, { replace: true });
+      }
     } catch (failure) {
       setError(failure.message);
       setSaving(false);
@@ -71,7 +81,7 @@ export default function CreateCharacter() {
           <button type="submit" className="cc-btn" disabled={!selected || saving}>
             {saving ? 'Сохраняем…' : 'Создать персонажа'}
           </button>
-          <Link className="cc-cancel" to="/my_characters">Отмена</Link>
+          <Link className="cc-cancel" to={cancelPath}>Отмена</Link>
         </div>
       </form>
       {selected && <CharacterSheet character={{ ...selected, name: name.trim() || 'Без имени' }} className={selected.name} />}

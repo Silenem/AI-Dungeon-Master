@@ -1,11 +1,9 @@
-.adventure-start,
 .adventure-input {
   display: grid;
   gap: 0.6rem;
   justify-items: start;
 }
 
-.adventure-start select,
 .adventure-input textarea {
   width: 100%;
   padding: 0.65rem;
@@ -16,9 +14,35 @@
   font: inherit;
 }
 
-.adventure-start select { max-width: 24rem; color-scheme: dark; }
-.light .adventure-start select { color-scheme: light; }
 .adventure-input textarea { resize: vertical; }
+
+.adventure-character-list { margin-block: 0.75rem 1rem; }
+.adventure-character-list .game-card { flex-wrap: nowrap; gap: 0.75rem; }
+.adventure-character-list .game-card > div { min-width: 0; overflow-wrap: anywhere; }
+.adventure-character-list .game-card p { margin: 0.25rem 0 0; color: var(--text-muted); }
+.adventure-character-list .btn-primary { flex-shrink: 0; }
+
+.adventure-confirmation {
+  box-sizing: border-box;
+  width: min(28rem, calc(100% - 2rem));
+  max-height: calc(100% - 2rem);
+  margin: auto;
+  padding: clamp(1rem, 5vw, 1.75rem);
+  border: 1px solid var(--border-color);
+  border-radius: 0.65rem;
+  background: #131b2b;
+  color: var(--text-main);
+  overflow-wrap: anywhere;
+}
+.light .adventure-confirmation { background: #fffaf3; }
+.adventure-confirmation::backdrop { background: rgb(5 8 15 / 68%); }
+.adventure-confirmation form { display: grid; gap: 1rem; }
+.adventure-confirmation .page-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.65rem;
+}
+.adventure-confirmation .page-actions > button { width: auto; }
 
 .adventure-header {
   display: flex;

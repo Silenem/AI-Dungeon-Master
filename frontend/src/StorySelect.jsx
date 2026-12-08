@@ -1,36 +1,79 @@
-import { useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from './api.js';
 import { useResource } from './useResource.js';
 
 const storyStatus = { active: 'Сохранено', completed: 'Завершено', failed: 'Прервано' };
 
-export default function StorySelect() {
-  const { data: sessions, error } = useResource('/sessions');
-  const { data: characters, error: charactersError } = useResource('/characters');
-  const { data: scenarios, error: scenarioError } = useResource('/scenarios');
-  const scenario = scenarios?.[0];
-  const [hero, setHero] = useState('');
+function AdventureConfirmation({ scenario, hero, onDismiss }) {
+  const dialog = useRef(null);
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState('');
   const request = useRef(null);
   const navigate = useNavigate();
 
+  useEffect(() => {
+    if (!dialog.current.open) dialog.current.showModal();
+  }, []);
+
   async function start(event) {
     event.preventDefault();
-    if (!hero || !scenario || starting) return;
-    if (request.current?.character_id !== hero) {
-      request.current = { character_id: hero, session_id: crypto.randomUUID(), scenario_id: scenario.id };
-    }
+    if (starting) return;
+    request.current ??= { character_id: hero.id, session_id: crypto.randomUUID(), scenario_id: scenario.id };
     setStarting(true);
     setStartError('');
     try {
       const session = await api('/sessions', { method: 'POST', body: request.current });
-      navigate('/play/' + session.id);
+      navigate('/play/' + session.id, { replace: true });
     } catch (failure) {
       setStartError(failure.message);
       setStarting(false);
     }
+  }
+
+  return (
+    <dialog ref={dialog} className="adventure-confirmation"
+      aria-labelledby="adventure-confirmation-title" aria-describedby="adventure-confirmation-copy"
+      onCancel={event => {
+        event.preventDefault();
+        if (!starting) onDismiss();
+      }}>
+      <form onSubmit={start}>
+        <h2 id="adventure-confirmation-title">Начать приключение?</h2>
+        <p id="adventure-confirmation-copy">
+          Хотите войти в «{scenario.title}» с персонажем «{hero.name}»?
+        </p>
+        {startError && <p role="alert">{startError}</p>}
+        <div className="page-actions">
+          <button type="submit" className="btn-primary" disabled={starting}>
+            {starting ? 'Открываем…' : 'Войти в приключение'}
+          </button>
+          <button type="button" className="btn-secondary" disabled={starting} onClick={onDismiss}>Позже</button>
+        </div>
+      </form>
+    </dialog>
+  );
+}
+
+export default function StorySelect() {
+  const { data: sessions, error } = useResource('/sessions');
+  const { data: characters, error: charactersError } = useResource('/characters');
+  const { data: scenarios, error: scenarioError } = useResource('/scenarios');
+  const [params, setParams] = useSearchParams();
+  const scenarioId = params.get('scenario');
+  const characterId = params.get('character');
+  const scenario = scenarioId ? scenarios?.find(entry => entry.id === scenarioId) : scenarios?.[0];
+  const hero = characters?.find(entry => entry.id === characterId);
+
+  function choose(character) {
+    const selection = new URLSearchParams(params);
+    if (character) {
+      selection.set('scenario', scenario.id);
+      selection.set('character', character);
+    } else {
+      selection.delete('character');
+    }
+    setParams(selection, { replace: true });
   }
 
   return (
@@ -39,20 +82,32 @@ export default function StorySelect() {
       {scenario && <section className="profile-panel story-preview">
         <h2>{scenario.title}</h2>
         <p>{scenario.description}</p>
-        {characters?.length === 0 && <Link className="btn-primary" to="/characters/new">Создать персонажа</Link>}
+        {!characters && !charactersError && <p role="status">Загружаем персонажей…</p>}
         {characters?.length > 0 && (
-          <form onSubmit={start} className="adventure-start">
-            <label htmlFor="adventure-hero">Персонаж</label>
-            <select id="adventure-hero" value={hero} onChange={event => setHero(event.target.value)} required disabled={starting}>
-              <option value="">Выбери персонажа</option>
-              {characters.map(character => <option value={character.id} key={character.id}>{character.name} · {character.class_name}</option>)}
-            </select>
-            <button type="submit" className="btn-primary" disabled={starting || !hero}>{starting ? 'Открываем…' : 'Начать приключение'}</button>
-          </form>
+          <>
+            <h3 id="adventure-character-list-title">Кем играть?</h3>
+            <ul className="game-list adventure-character-list" aria-labelledby="adventure-character-list-title">
+              {characters.map(character => (
+                <li className="game-card" key={character.id}>
+                  <div>
+                    <strong>{character.name}</strong>
+                    <p>{character.class_name} · {character.level} ур.</p>
+                  </div>
+                  <button type="button" className="btn-primary" onClick={() => choose(character.id)}
+                    aria-label={'Выбрать персонажа ' + character.name}>Выбрать</button>
+                </li>
+              ))}
+            </ul>
+          </>
         )}
-        {(startError || charactersError) && <p role="alert">{startError || charactersError}</p>}
+        {characters && <Link className={characters.length ? 'btn-secondary' : 'btn-primary'}
+          to={'/create_character?' + new URLSearchParams({ scenario: scenario.id })}>Создать персонажа</Link>}
+        {charactersError && <p role="alert">{charactersError}</p>}
+        {characters && characterId && !hero && <p role="alert">Персонаж недоступен. Выберите другого из списка.</p>}
       </section>}
+      {scenario && hero && <AdventureConfirmation key={scenario.id + ':' + hero.id} scenario={scenario} hero={hero} onDismiss={() => choose(null)} />}
       {scenarioError && <p role="alert">{scenarioError}</p>}
+      {scenarios && scenarioId && !scenario && <p role="alert">Приключение недоступно. <Link to="/stories">К приключениям</Link></p>}
       {error && <p role="alert">{error}</p>}
       {!sessions && !error && <p role="status">Загружаем прохождения…</p>}
       {sessions?.length === 0 && <p>Сохранённых прохождений пока нет.</p>}

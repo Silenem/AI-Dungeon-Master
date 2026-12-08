@@ -74,6 +74,14 @@ document.addEventListener('DOMContentLoaded', () => {
   switchModeBtn.addEventListener('click', () => toggleAuthMode());
   headerAuthBtn.addEventListener('click', () => toggleAuthMode(true));
   const params = new URLSearchParams(window.location.search);
+  const next = returnPath(params.get('next'));
+  const createCharacter = new URL('/create_character?onboarding=1', window.location.origin);
+  const destination = new URL(next, window.location.origin);
+  if (['/stories', '/create_character', '/characters/new'].includes(destination.pathname) &&
+      destination.searchParams.get('scenario')) {
+    createCharacter.searchParams.set('scenario', destination.searchParams.get('scenario'));
+  }
+  let newAccountEmail = '';
   if (params.get('mode') === 'login') {
     toggleAuthMode(true);
   }
@@ -81,6 +89,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // Отправка формы через API
   authForm.addEventListener('submit', async (event) => {
     event.preventDefault();
+    if (submitBtn.disabled) return;
     apiStatus.hidden = true;
     apiStatus.classList.remove('error');
 
@@ -90,7 +99,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Простая валидация
     if (!isLoginMode && username.length < 2) {
-      showStatus('Пожалуйста, укажите имя вашего героя (минимум 2 символа).', true);
+      showStatus('Укажите имя аккаунта (минимум 2 символа).', true);
       return;
     }
     if (!email.includes('@')) {
@@ -103,22 +112,29 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     submitBtn.disabled = true;
+    switchModeBtn.disabled = true;
+    headerAuthBtn.disabled = true;
     submitBtnText.textContent = 'Связь с Мастером...';
 
     try {
       await authenticateUser({ username, email, password }, isLoginMode);
-      if (isLoginMode) {
-        window.location.replace(returnPath(params.get('next')));
-        return;
+      if (!isLoginMode) {
+        newAccountEmail = email.toLowerCase();
+        await authenticateUser({ email, password }, true);
       }
-      toggleAuthMode(true);
-      passwordInput.value = '';
-      passwordInput.focus();
-      showStatus('Аккаунт создан. Войдите с вашим паролем.', false);
+      window.location.replace(newAccountEmail === email.toLowerCase() ? createCharacter.pathname + createCharacter.search : next);
     } catch (error) {
-      showStatus(error.message, true);
-    } finally {
+      if (!isLoginMode && newAccountEmail === email.toLowerCase()) {
+        toggleAuthMode(true);
+        passwordInput.value = '';
+        passwordInput.focus();
+        showStatus('Аккаунт создан. Войдите, чтобы создать персонажа.', false);
+      } else {
+        showStatus(error.message, true);
+      }
       submitBtn.disabled = false;
+      switchModeBtn.disabled = false;
+      headerAuthBtn.disabled = false;
       submitBtnText.textContent = isLoginMode ? 'Войти' : 'Создать аккаунт';
     }
   });
