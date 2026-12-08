@@ -3,6 +3,8 @@ package adventure
 import (
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/Silenem/AI-Dungeon-Master/backend/internal/game"
 )
@@ -60,6 +62,17 @@ func (s *Story) resolveIntent(scene Scene, location string, decision Decision, i
 		}
 		if decision.TargetID != "" {
 			decision.Action = talkNPC
+			return decision
+		}
+	}
+	if _, known := s.NPCAnswers["lodging"]; known && location == "tavern" && question &&
+		containsAny(text, "переночев", "ночлег", "комнат") {
+		id := addressedSpeaker(scene.Speakers, text)
+		if id == "" && containsAny(text, "хозяин", "комнат", "ночлег") {
+			id = "innkeeper"
+		}
+		if id != "" {
+			decision.Action, decision.TargetID, decision.Topic = talkNPC, id, "lodging"
 			return decision
 		}
 	}
@@ -133,13 +146,33 @@ func (s *Story) speech(location string, state *game.State, decision Decision, ca
 func ComposeSpeech(result Outcome, text string) Narration {
 	speech := result.Speech
 	text = strings.Trim(strings.TrimSpace(text), "«»\"")
-	if text == "" {
+	if text == "" || repeatsSpeech(speech.Canon, text) {
 		if speech.Canon != "" {
 			return Narration{Text: speech.Canon}
 		}
 		text = "Мне нечего добавить."
 	}
 	return Narration{Text: SpeechPrefix(*speech) + text + "»"}
+}
+
+func repeatsSpeech(canon, text string) bool {
+	if canon == "" {
+		return false
+	}
+	words := func(text string) []string {
+		return strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return !unicode.IsLetter(r) })
+	}
+	known := words(canon)
+	var overlap, total int
+	for _, word := range words(text) {
+		if utf8.RuneCountInString(word) >= 4 {
+			total++
+			if slices.Contains(known, word) {
+				overlap++
+			}
+		}
+	}
+	return total >= 3 && overlap*4 >= total*3
 }
 
 func SpeechPrefix(speech SpeechContext) string {

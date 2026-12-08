@@ -66,7 +66,7 @@ func NewRouterAI(keyPath string, cache *redis.Client, limit int) (*RouterAI, err
 }
 
 const judgePrompt = `Разбери свободный ход из input. Ищи точный ID в actions. В составном ходе начни с первого выполнимого шага, учитывай отрицания. open_issue описывает мир. Игрок волен уйти, ждать и заниматься своими делами. Факты бери из world, recent и memory. Go применяет последствия.
-Прямое обращение: выбери говорящего из speakers, укажи его target_id, тему topic и суть слов игрока в address. Привяжи обращение к подходящему сценарному действию из actions, иначе верни talk_npc. last_speaker_id помогает понять местоимение. Не подменяй отсутствующего адресата.
+Прямое обращение: выбери говорящего из speakers, укажи его target_id, тему topic и суть слов игрока в address. Привяжи обращение к подходящему сценарному действию из actions, иначе верни talk_npc. Это включает вопросы о дороге, комнате и ночлеге. last_speaker_id помогает понять местоимение. Не подменяй отсутствующего адресата.
 Атака по выбранной цели: attack для оружия, attack_unarmed для кулаков, cast_fire для Огненного снаряда, cast_ice для Луча холода. Эти ID работают и вне боя. target_id бери из targets, а вне боя — из speakers. Общая потасовка без цели — tavern_brawl. «Заканчиваю свой ход» — end_turn.
 Осмысленное действие вне списка — improvise. Невозможное первое действие — blocked. Не требуй дополнительной цели.
 Только JSON {"action":"id","target_id":"ID NPC при атаке или разговоре","topic":"тема","address":"суть обращения","rationale":"кратко","theses":["до двух известных фактов"]}.`
@@ -185,6 +185,12 @@ func (m *RouterAI) speak(ctx context.Context, turn adventure.TurnContext, result
 	var err error
 	if emit == nil {
 		generated, err = m.complete(ctx, "npc", npcPrompt, data, 100, 0.3)
+	} else if result.Speech.Canon != "" {
+		emit(result.Speech.Canon)
+		generated, err = m.streamNarration(ctx, "npc", npcPrompt, data, 100, 0.3, func(string) {})
+		if err == nil {
+			emit(strings.TrimPrefix(adventure.ComposeSpeech(result, generated).Text, result.Speech.Canon))
+		}
 	} else {
 		prefix := adventure.SpeechPrefix(*result.Speech)
 		generated, err = m.streamNarration(ctx, "npc", npcPrompt, data, 100, 0.3, func(text string) {
