@@ -39,6 +39,7 @@
 .adventure-transcript { list-style: none; padding: 0; margin: 0; }
 .adventure-turn { border-top: 1px solid color-mix(in srgb, currentColor 20%, transparent); margin-top: 1rem; }
 .adventure-turn p { overflow-wrap: anywhere; }
+.adventure-thinking { color: var(--text-muted); }
 .adventure-player strong { margin-right: 0.35rem; }
 .adventure-rolls { padding-left: 1.15rem; font-size: 0.9rem; }
 .adventure-objective { border-inline-start: 2px solid currentColor; padding-inline-start: 0.75rem; }
@@ -49,4 +50,5 @@
 
 @media (max-width: 740px) {
   .adventure-layout { grid-template-columns: minmax(0, 1fr); }
+  .adventure-input textarea { font-size: 16px; }
 }

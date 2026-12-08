@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { api, STAT_LABELS } from './api.js';
+import { api, STAT_LABELS, streamTurn } from './api.js';
 import { useResource } from './useResource.js';
 import './Adventure.css';
 
@@ -19,7 +19,7 @@ function LegacyAdventure({ session }) {
           <>
             <h2>Последний ход · {turn.turn_no}</h2>
             {turn.player_input?.text && <p className="preserve-lines">{turn.player_input.text}</p>}
-            <p className="preserve-lines">{turn.narration || 'Ответ Мастера ещё не сохранён.'}</p>
+            <p className="preserve-lines">{turn.narration || 'Ответ AI Dungeon Master ещё не сохранён.'}</p>
           </>
         )}
         <Link to={'/characters/' + session.character_id}>Лист персонажа</Link>
@@ -28,11 +28,15 @@ function LegacyAdventure({ session }) {
   );
 }
 
-function Turn({ turn }) {
+function Turn({ turn, pending = false }) {
   return (
     <li className="adventure-turn">
       <p className="adventure-player"><strong>Ты</strong> {turn.text}</p>
-      <p className="preserve-lines">{turn.narration}</p>
+      {pending && !turn.narration ? (
+        <p className="adventure-thinking" role="status">AI Dungeon Master отвечает…</p>
+      ) : (
+        <p className="preserve-lines">{turn.narration}</p>
+      )}
       {turn.result?.rolls?.length > 0 && (
         <ul className="adventure-rolls" aria-label="Броски этого хода">
           {turn.result.rolls.map((roll, index) => (
@@ -82,8 +86,12 @@ function Adventure({ initial }) {
   const [text, setText] = useState('');
   const [activity, setActivity] = useState('');
   const [error, setError] = useState('');
+  const [pendingTurn, setPendingTurn] = useState(null);
   const request = useRef(null);
+  const activeTurn = useRef(null);
+  const followTurn = useRef(false);
   const lastTurn = useRef(null);
+  const input = useRef(null);
   const navigate = useNavigate();
   const path = '/sessions/' + session.id;
 
@@ -95,39 +103,62 @@ function Adventure({ initial }) {
     }
     window.addEventListener('pagehide', saveOnExit);
     return () => {
+      activeTurn.current?.abort();
       window.removeEventListener('pagehide', saveOnExit);
       saveOnExit();
     };
   }, [path]);
 
   useEffect(() => {
-    if (session.revision > initial.revision) {
+    if (followTurn.current) {
       lastTurn.current?.scrollIntoView({ block: 'nearest' });
     }
-  }, [session.revision, initial.revision]);
+  }, [pendingTurn, session.revision]);
 
   async function send(action, command = '') {
     const playerText = action.trim();
-    if (!playerText || activity) return;
+    if (!playerText || activity || activeTurn.current) return;
     if (request.current?.text !== playerText || request.current?.command !== command) {
       request.current = { text: playerText, command, request_id: crypto.randomUUID(), revision: session.revision };
     }
+    const controller = new AbortController();
+    activeTurn.current = controller;
+    followTurn.current = true;
+    setPendingTurn({ text: playerText, narration: '' });
     setActivity('turn');
     setError('');
     try {
-      setSession(await api(path + '/turns', { method: 'POST', body: request.current }));
+      const completed = await streamTurn(path + '/turns', request.current, {
+        signal: controller.signal,
+        onDelta(fragment) {
+          const bottom = lastTurn.current?.getBoundingClientRect().bottom;
+          followTurn.current = bottom !== undefined && bottom >= 0 && bottom <= window.innerHeight + 80;
+          setPendingTurn(turn => turn ? { ...turn, narration: turn.narration + fragment } : turn);
+        },
+      });
+      if (controller.signal.aborted) return;
+      setSession(completed);
       setText('');
       request.current = null;
     } catch (failure) {
+      if (controller.signal.aborted) return;
       if (failure.status === 409) {
         try {
-          setSession(await api(path));
-          request.current = null;
+          const current = await api(path, { signal: controller.signal });
+          if (controller.signal.aborted) return;
+          setSession(current);
+          if (current.revision !== request.current.revision) request.current = null;
         } catch { /* The same UUID can be retried if the refresh also failed. */ }
       }
-      setError(failure.message);
+      if (!controller.signal.aborted) {
+        setError(failure instanceof TypeError ? 'Связь прервалась. Повтори отправку хода.' : failure.message);
+      }
     } finally {
-      setActivity('');
+      activeTurn.current = null;
+      if (!controller.signal.aborted) {
+        setPendingTurn(null);
+        setActivity('');
+      }
     }
   }
 
@@ -155,8 +186,13 @@ function Adventure({ initial }) {
       <div className="adventure-layout">
         <section className="profile-panel adventure-story" aria-label="История приключения">
           <p className="adventure-opening">{session.opening}</p>
-          {session.turns.length > 0 && <ol className="adventure-transcript" start={session.turns[0].number}>{session.turns.map(turn => <Turn key={turn.number} turn={turn} />)}</ol>}
-          <span ref={lastTurn} />
+          {(session.turns.length > 0 || pendingTurn) && (
+            <ol className="adventure-transcript" start={session.turns[0]?.number || 1}>
+              {session.turns.map(turn => <Turn key={turn.number} turn={turn} />)}
+              {pendingTurn && <Turn key="pending" turn={pendingTurn} pending />}
+            </ol>
+          )}
+          <div ref={lastTurn} />
           {session.ending ? (
             <section className="adventure-ending" aria-label="Финал">
               <h2>Финал</h2><p>{session.ending}</p>
@@ -177,7 +213,10 @@ function Adventure({ initial }) {
                   <summary>Примеры действий</summary>
                   <div className="adventure-options">
                     {session.scene.options.map(option => (
-                      <button className="btn-secondary" type="button" disabled={!!activity} key={option.id} onClick={() => setText(option.example)}>
+                      <button className="btn-secondary" type="button" disabled={!!activity} key={option.id} onClick={() => {
+                        setText(option.example);
+                        input.current?.focus();
+                      }}>
                         {option.example}
                       </button>
                     ))}
@@ -186,9 +225,9 @@ function Adventure({ initial }) {
               )}
               <form className="adventure-input" onSubmit={event => { event.preventDefault(); send(text); }}>
                 <label htmlFor="player-action">Действие героя</label>
-                <textarea id="player-action" value={text} onChange={event => setText(event.target.value)} maxLength={600} rows={2} required disabled={!!activity} />
+                <textarea ref={input} id="player-action" value={text} onChange={event => setText(event.target.value)} maxLength={600} rows={2} required disabled={!!activity} />
                 <button type="submit" className="btn-primary" disabled={!!activity || !text.trim()}>
-                  {activity === 'turn' ? 'Мастер отвечает…' : 'Отправить ход'}
+                  Отправить ход
                 </button>
               </form>
             </>

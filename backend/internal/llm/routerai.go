@@ -71,9 +71,12 @@ const judgePrompt = `Ты разбираешь свободный ход в ру
 
 const narratorPrompt = `Ты ведущий русскоязычной ролевой игры. Отыграй последствия именно input, обращайся к игроку на «ты». Игрок сам выбирает, чем заниматься. При отказе от зацепки не упоминай её. Отвечай на действие без вопроса о цели, перечня команд и советов вернуться к расследованию. Не описывай мысли, чувства или следующие решения героя.
 Для подтверждённого действия игрок уже увидит весь result. Добавь ровно одно короткое предложение с новой реакцией присутствующего персонажа или сенсорной деталью текущего места. Не повторяй действия, реплики и события из result; если добавить нечего, верни пустой текст. Если result сообщает, что на зов никто не ответил, сохрани тишину. Если идёт бой, передай звук или реакцию, а не новый удар, падение, отступление или оглушение.
-Для outcome=improvised или reason=scene_limit игрок увидит только твой текст. Отыграй понятную попытку, короткий разговор или конкретное препятствие за 1–3 предложения. Новые улики, предметы в руках, перемещение, ранения, статусы и сюжетные события может подтвердить только Go. Используй видимое из world и детали, которые не противоречат result. Верни только JSON {"text":"текст ответа"}.`
+Для outcome=improvised или reason=scene_limit игрок увидит только твой текст. Отыграй понятную попытку, короткий разговор или конкретное препятствие за 1–3 предложения. Новые улики, предметы в руках, перемещение, ранения, статусы и сюжетные события может подтвердить только Go. Используй видимое из world и детали, которые не противоречат result.`
 
-const atmospherePrompt = `Ты добавляешь одну короткую атмосферную фразу к русскоязычному приключению. result уже показан: не повторяй его. Опиши только звук, свет, погоду или другое ощущение, уместное в текущем месте. Все действия людей и противников, итоги удара, реплики, улики и перемещения уже решены движком. Если фраза ничего не добавляет, верни пустой текст. Верни только JSON {"text":"фраза"}.`
+const atmospherePrompt = `Ты добавляешь одну короткую атмосферную фразу к русскоязычному приключению. result уже показан: не повторяй его. Опиши только звук, свет, погоду или другое ощущение, уместное в текущем месте. Все действия людей и противников, итоги удара, реплики, улики и перемещения уже решены движком. Если фраза ничего не добавляет, верни пустой текст.`
+
+const narrationJSONFormat = ` Верни только JSON {"text":"текст ответа"}.`
+const narrationStreamFormat = " Верни только текст для игрока без JSON или служебных пометок."
 
 func (m *RouterAI) Judge(ctx context.Context, turn adventure.TurnContext) (adventure.Decision, error) {
 	actions := make(map[string]string, len(turn.Scene.Options))
@@ -103,6 +106,14 @@ func (m *RouterAI) Judge(ctx context.Context, turn adventure.TurnContext) (adven
 }
 
 func (m *RouterAI) Narrate(ctx context.Context, turn adventure.TurnContext, result adventure.Outcome) (adventure.Narration, error) {
+	return m.narrate(ctx, turn, result, nil)
+}
+
+func (m *RouterAI) NarrateStream(ctx context.Context, turn adventure.TurnContext, result adventure.Outcome, emit func(string)) (adventure.Narration, error) {
+	return m.narrate(ctx, turn, result, emit)
+}
+
+func (m *RouterAI) narrate(ctx context.Context, turn adventure.TurnContext, result adventure.Outcome, emit func(string)) (adventure.Narration, error) {
 	if result.Ending != "" {
 		return adventure.Narration{Text: result.Confirmed}, nil
 	}
@@ -114,7 +125,7 @@ func (m *RouterAI) Narrate(ctx context.Context, turn adventure.TurnContext, resu
 		prompt = atmospherePrompt
 		world = adventure.WorldFrame{Place: world.Place, View: world.View}
 	}
-	answer, err := m.complete(ctx, "narrate", prompt, struct {
+	data := struct {
 		Input   string               `json:"input"`
 		World   adventure.WorldFrame `json:"world"`
 		Result  string               `json:"result"`
@@ -122,7 +133,22 @@ func (m *RouterAI) Narrate(ctx context.Context, turn adventure.TurnContext, resu
 		Reason  string               `json:"reason,omitempty"`
 		Recent  []string             `json:"recent,omitempty"`
 		Details []adventure.Detail   `json:"details,omitempty"`
-	}{turn.Input, world, result.Confirmed, result.Outcome, result.Reason, turn.Recent, turn.Details}, 240, 0.2)
+	}{turn.Input, world, result.Confirmed, result.Outcome, result.Reason, turn.Recent, turn.Details}
+	if emit != nil {
+		prefix := result.Confirmed + "\n\n"
+		if result.Confirmed == "" || result.Outcome == adventure.Improvised || result.Reason == "scene_limit" {
+			prefix = ""
+		}
+		generated, err := m.streamNarration(ctx, prompt+narrationStreamFormat, data, func(text string) {
+			emit(prefix + text)
+			prefix = ""
+		})
+		if err != nil {
+			return adventure.Narration{}, err
+		}
+		return adventure.ComposeGeneratedNarration(result, generated), nil
+	}
+	answer, err := m.complete(ctx, "narrate", prompt+narrationJSONFormat, data, 240, 0.2)
 	if err != nil {
 		return adventure.Narration{}, err
 	}
@@ -143,74 +169,104 @@ func decodeRouterJSON(answer string, destination any) error {
 	return json.Unmarshal([]byte(answer), destination)
 }
 
-func (m *RouterAI) complete(ctx context.Context, phase, prompt string, data any, maxTokens int, temperature float64) (string, error) {
+type routerMessage struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
+type routerUsage struct {
+	Prompt     int      `json:"prompt_tokens"`
+	Completion int      `json:"completion_tokens"`
+	Cost       *float64 `json:"cost"`
+}
+
+type routerRequestLog struct {
+	phase     string
+	attempt   string
+	bodyBytes int
+}
+
+func (entry routerRequestLog) generation(id string, usage routerUsage) {
+	log.Printf("RouterAI phase=%s attempt=%s generation=%q prompt_tokens=%d completion_tokens=%d body_bytes=%d", entry.phase, entry.attempt, id, usage.Prompt, usage.Completion, entry.bodyBytes)
+	if usage.Cost != nil {
+		log.Printf("RouterAI generation=%q reported_cost=%.6f", id, *usage.Cost)
+	}
+}
+
+func (m *RouterAI) startCompletion(ctx context.Context, phase, prompt string, data any, maxTokens int, temperature float64, stream bool) (*http.Response, routerRequestLog, error) {
+	entry := routerRequestLog{phase: phase, attempt: "play"}
 	user, err := json.Marshal(data)
 	if err != nil {
-		return "", err
+		return nil, entry, err
 	}
-	type message struct {
-		Role    string `json:"role"`
-		Content string `json:"content"`
-	}
-	body, err := json.Marshal(map[string]any{
+	payload := map[string]any{
 		"model":      routerModel,
 		"provider":   map[string]any{"only": []string{routerProvider}, "allow_fallbacks": false},
-		"messages":   []message{{"system", prompt}, {"user", string(user)}},
-		"max_tokens": maxTokens, "temperature": temperature, "stream": false,
+		"messages":   []routerMessage{{"system", prompt}, {"user", string(user)}},
+		"max_tokens": maxTokens, "temperature": temperature, "stream": stream,
 		"reasoning": map[string]bool{"enabled": false}, "include_reasoning": false,
-	})
+	}
+	if stream {
+		payload["stream_options"] = map[string]bool{"include_usage": true}
+	}
+	body, err := json.Marshal(payload)
 	if err != nil {
-		return "", err
+		return nil, entry, err
 	}
+	entry.bodyBytes = len(body)
 	if len(body) > maxRouterBody || (m.limit > 0 && len(body) > maxTrialBody) {
-		return "", errors.New("adventure context exceeds the RouterAI per-call limit")
+		return nil, entry, errors.New("adventure context exceeds the RouterAI per-call limit")
 	}
-	attempt := "play"
 	if m.limit > 0 {
 		reserved, err := reserveRequest.Run(ctx, m.cache, []string{routerLedger}, m.limit).Int()
 		if err != nil {
-			return "", errors.New("RouterAI budget is unavailable")
+			return nil, entry, errors.New("RouterAI budget is unavailable")
 		}
 		if reserved == 0 {
-			return "", ErrRouterLimit
+			return nil, entry, ErrRouterLimit
 		}
-		attempt = fmt.Sprintf("trial-%d", reserved)
+		entry.attempt = fmt.Sprintf("trial-%d", reserved)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, routerEndpoint, bytes.NewReader(body))
 	if err != nil {
-		return "", err
+		return nil, entry, err
 	}
 	req.Header.Set("Authorization", "Bearer "+m.key)
 	req.Header.Set("Content-Type", "application/json")
+	if stream {
+		req.Header.Set("Accept", "text/event-stream")
+	}
 	res, err := m.client.Do(req)
 	if err != nil {
-		log.Printf("RouterAI phase=%s attempt=%s failed to complete", phase, attempt)
-		return "", errors.New("RouterAI request could not be completed")
+		log.Printf("RouterAI phase=%s attempt=%s failed to complete", phase, entry.attempt)
+		return nil, entry, errors.New("RouterAI request could not be completed")
+	}
+	if res.StatusCode != http.StatusOK {
+		res.Body.Close()
+		log.Printf("RouterAI phase=%s attempt=%s status=%d", phase, entry.attempt, res.StatusCode)
+		return nil, entry, fmt.Errorf("RouterAI returned HTTP %d", res.StatusCode)
+	}
+	return res, entry, nil
+}
+
+func (m *RouterAI) complete(ctx context.Context, phase, prompt string, data any, maxTokens int, temperature float64) (string, error) {
+	res, entry, err := m.startCompletion(ctx, phase, prompt, data, maxTokens, temperature, false)
+	if err != nil {
+		return "", err
 	}
 	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		log.Printf("RouterAI phase=%s attempt=%s status=%d", phase, attempt, res.StatusCode)
-		return "", fmt.Errorf("RouterAI returned HTTP %d", res.StatusCode)
-	}
 	var output struct {
 		ID      string `json:"id"`
 		Choices []struct {
-			Message      message `json:"message"`
-			FinishReason string  `json:"finish_reason"`
+			Message      routerMessage `json:"message"`
+			FinishReason string        `json:"finish_reason"`
 		} `json:"choices"`
-		Usage struct {
-			Prompt     int      `json:"prompt_tokens"`
-			Completion int      `json:"completion_tokens"`
-			Cost       *float64 `json:"cost"`
-		} `json:"usage"`
+		Usage routerUsage `json:"usage"`
 	}
 	if err := json.NewDecoder(io.LimitReader(res.Body, 65536)).Decode(&output); err != nil {
 		return "", errors.New("RouterAI returned an invalid response")
 	}
-	log.Printf("RouterAI phase=%s attempt=%s generation=%q prompt_tokens=%d completion_tokens=%d body_bytes=%d", phase, attempt, output.ID, output.Usage.Prompt, output.Usage.Completion, len(body))
-	if output.Usage.Cost != nil {
-		log.Printf("RouterAI generation=%q reported_cost=%.6f", output.ID, *output.Usage.Cost)
-	}
+	entry.generation(output.ID, output.Usage)
 	if len(output.Choices) == 0 || output.Choices[0].FinishReason == "length" {
 		return "", errors.New("RouterAI returned no complete choice")
 	}

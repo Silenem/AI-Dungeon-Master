@@ -222,6 +222,12 @@ func writeAdventureView(w http.ResponseWriter, code int, story *adventure.Story,
 }
 
 func (a *adventureAPI) turn(w http.ResponseWriter, r *http.Request) {
+	w.Header().Add("Vary", "Accept")
+	var stream *turnStream
+	if wantsTurnStream(r) {
+		stream = &turnStream{ResponseWriter: w}
+		w = stream
+	}
 	userID, saved := a.authorize(w, r)
 	if saved == nil {
 		return
@@ -333,7 +339,14 @@ func (a *adventureAPI) turn(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	turnContext.Details = story.AvailableDetails(next, state.World.Facts)
-	if generated, narrateErr := master.Narrate(ctx, turnContext, result); narrateErr != nil {
+	var generated adventure.Narration
+	var narrateErr error
+	if router, ok := master.(*llm.RouterAI); stream != nil && ok {
+		generated, narrateErr = router.NarrateStream(ctx, turnContext, result, stream.sendDelta)
+	} else {
+		generated, narrateErr = master.Narrate(ctx, turnContext, result)
+	}
+	if narrateErr != nil {
 		log.Printf("adventure narration uses confirmed Go outcome: %v", narrateErr)
 	} else {
 		narration = generated

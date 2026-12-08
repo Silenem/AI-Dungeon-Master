@@ -29,7 +29,7 @@ function AccountLayout() {
         <>
           <nav className="top-nav" aria-label="Главное меню">
             <div className="nav-links">
-              <Link className="logo" to="/">✦ ИИ-Мастер</Link>
+              <Link className="logo" to="/">✦ AI Dungeon Master</Link>
               <NavLink to="/my_characters">Персонажи</NavLink>
               <NavLink to="/stories">Приключения</NavLink>
             </div>
