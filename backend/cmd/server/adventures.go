@@ -327,6 +327,17 @@ func (a *adventureAPI) turn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	narration := adventure.Narration{Text: result.Confirmed}
+	if result.Speech != nil {
+		narration = adventure.ComposeSpeech(result, "")
+		recent := active.State.RecentTurns
+		for i := len(recent) - 1; i >= 0 && len(turnContext.DialogueHistory) < 2; i-- {
+			item := recent[i]
+			if item.SpeakerID == result.Speech.SpeakerID && item.Narration != nil {
+				exchange := clipped(presentTurn(item).Text, 85) + " → " + clipped(*item.Narration, 140)
+				turnContext.DialogueHistory = append([]string{exchange}, turnContext.DialogueHistory...)
+			}
+		}
+	}
 	var newClue string
 	if result.Status == game.StatusResolved {
 		previousClues := turnContext.World.Clues
@@ -360,6 +371,9 @@ func (a *adventureAPI) turn(w http.ResponseWriter, r *http.Request) {
 	rawInput, _ := json.Marshal(map[string]string{"text": input.Text})
 	completed := domain.NewTurn(input.RequestID, active.Revision+1, 1, rawInput)
 	completed.Result, completed.Narration, completed.DetailID = rawResult, &text, narration.DetailID
+	if result.Speech != nil {
+		completed.SpeakerID = result.Speech.SpeakerID
+	}
 	completed.Checkpoint = &domain.StoryCheckpoint{Rationale: clipped(decision.Rationale, 180)}
 	if newClue != "" && newClue != result.Confirmed {
 		completed.Checkpoint.Theses = append(completed.Checkpoint.Theses, newClue)
@@ -405,6 +419,11 @@ func (a *adventureAPI) turnContext(ctx context.Context, story *adventure.Story, 
 	turn := adventure.TurnContext{Input: input, Scene: story.Describe(active.State, state), World: story.PromptWorld(active.State, state)}
 	recent := active.State.RecentTurns
 	for _, item := range recent[max(0, len(recent)-2):] {
+		if item.SpeakerID != "" && slices.ContainsFunc(turn.Scene.Speakers, func(speaker adventure.SceneTarget) bool {
+			return speaker.ID == item.SpeakerID
+		}) {
+			turn.LastSpeakerID = item.SpeakerID
+		}
 		public := presentTurn(item)
 		if item.Checkpoint != nil && len(item.Checkpoint.Theses) > 0 {
 			confirmed := item.Checkpoint.Theses[len(item.Checkpoint.Theses)-1]

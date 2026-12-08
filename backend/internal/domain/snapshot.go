@@ -48,8 +48,9 @@ type Snapshot struct {
 }
 
 type AdventureProgress struct {
-	Location string `json:"location"`
-	Ending   string `json:"ending,omitempty"`
+	Location string         `json:"location"`
+	Ending   string         `json:"ending,omitempty"`
+	Visits   map[string]int `json:"visits,omitempty"`
 }
 
 func (s *Snapshot) UnmarshalJSON(data []byte) error {

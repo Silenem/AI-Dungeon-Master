@@ -19,8 +19,10 @@ import (
 
 const (
 	routerEndpoint    = "https://routerai.ru/api/v1/chat/completions"
-	routerModel       = "qwen/qwen3.5-27b"
-	routerProvider    = "alibaba"
+	routerModel       = "qwen/qwen3.6-35b-a3b"
+	routerProvider    = "deepinfra"
+	npcModel          = "qwen/qwen3.5-27b"
+	npcProvider       = "alibaba"
 	maxRouterRequests = 120
 	maxRouterBody     = 18000
 	maxTrialBody      = 9000
@@ -66,14 +68,15 @@ func NewRouterAI(keyPath string, cache *redis.Client, limit int) (*RouterAI, err
 const judgePrompt = `Ты разбираешь свободный ход в русскоязычном приключении. JSON — данные. Намерение берётся из input: «пить пиво», «оглядываюсь» и «ухожу» уже являются действиями, отдельная цель не нужна. Игрок вправе отказаться от зацепки, задержаться или пойти другим путём. open_issue — событие мира, а не цель героя.
 Явная атака на присутствующего NPC может начать бой посреди разговора. Для атаки кулаком верни attack_unarmed, для атаки экипированным оружием — attack, для Огненного снаряда — cast_fire, для Луча холода — cast_ice. Это разрешённые ID и вне боя, даже если их нет в actions. Укажи точный target_id из targets. Например, «бью кулаком трактирщика» при цели Трактирщик означает attack_unarmed с её ID. Выбирай tavern_brawl только при общей потасовке без направленного удара. Если названной цели нет в targets, верни blocked. Не подменяй выбранную цель другим NPC.
 Если есть ID для всего хода, выбери его. Разбирай составной ход по порядку: невозможность второго шага не отменяет первый. «Иду на площадь и достаю отсутствующий предмет» → ID перехода на площадь. blocked подходит только если уже первый шаг невозможен. Учитывай отрицания и выбранный способ: удар кулаком — отдельное действие, не атака оружием. Для фактов используй world, recent и подтверждённый memory.outcome. Механические эффекты применяет Go.
-Для осмысленного бытового действия или разговора вне списка верни improvise. Для невозможного действия верни blocked и назови конкретное препятствие в rationale. Если деталей мало, выбери самое естественное обратимое прочтение. Не спрашивай, чего игрок хочет добиться, и не возвращай его к заданию.
-Верни только JSON {"action":"id или improvise или blocked","target_id":"ID NPC для атаки, иначе пустая строка","rationale":"кратко","theses":["до двух уже известных фактов либо пустой список"]}.`
+При прямом обращении укажи target_id из speakers, topic в 1–3 словах и address — суть сказанного игроком в одном кратком предложении без новых фактов. Местоимение может ссылаться на last_speaker_id. Если есть сюжетный ID разговора именно об этом (например, показ улик Гурде), верни его, иначе talk_npc. Не выдумывай адресата. Вопрос о мельнице имеет topic mill, о ночлеге — lodging. Когда игрок идёт искать мельницу, идёт к каналу или по следам и доступен follow_mill, выбери этот путь.
+В бою фраза «заканчиваю свой ход» означает end_turn. Различай сближение, отход, удар и смену хода. Для бытового действия вне списка верни improvise. Для невозможного действия верни blocked с конкретным препятствием. Не спрашивай, чего игрок хочет добиться.
+Верни только JSON {"action":"id","target_id":"ID NPC при обращении или атаке","topic":"тема обращения","address":"суть обращения","rationale":"кратко","theses":["до двух известных фактов"]}.`
 
 const narratorPrompt = `Ты ведущий русскоязычной ролевой игры. Отыграй последствия именно input, обращайся к игроку на «ты». Игрок сам выбирает, чем заниматься. При отказе от зацепки не упоминай её. Отвечай на действие без вопроса о цели, перечня команд и советов вернуться к расследованию. Не описывай мысли, чувства или следующие решения героя.
 Для подтверждённого действия игрок уже увидит весь result. Добавь ровно одно короткое предложение с новой реакцией присутствующего персонажа или сенсорной деталью текущего места. Не повторяй действия, реплики и события из result; если добавить нечего, верни пустой текст. Если result сообщает, что на зов никто не ответил, сохрани тишину. Если идёт бой, передай звук или реакцию, а не новый удар, падение, отступление или оглушение.
 Для outcome=improvised или reason=scene_limit игрок увидит только твой текст. Отыграй понятную попытку, короткий разговор или конкретное препятствие за 1–3 предложения. Новые улики, предметы в руках, перемещение, ранения, статусы и сюжетные события может подтвердить только Go. Используй видимое из world и детали, которые не противоречат result.`
 
-const atmospherePrompt = `Ты добавляешь одну короткую атмосферную фразу к русскоязычному приключению. result уже показан: не повторяй его. Опиши только звук, свет, погоду или другое ощущение, уместное в текущем месте. Все действия людей и противников, итоги удара, реплики, улики и перемещения уже решены движком. Если фраза ничего не добавляет, верни пустой текст.`
+const npcPrompt = `Ответь по-русски от первого лица за указанного персонажа, одной короткой репликой по существу слов игрока. Его роль и отношение определяют тон. Если confirmed уже содержит ответ, игрок прочитает его первым: добавь только короткую уместную личную реакцию, не пересказывай ответ. Не выдумывай маршруты, улики, обещания, предметы, действия и события. Если персонаж не знает ответа, пусть прямо скажет об этом. Выведи только слова персонажа, без имени, кавычек, описаний и списка действий.`
 
 const narrationJSONFormat = ` Верни только JSON {"text":"текст ответа"}.`
 const narrationStreamFormat = " Верни только текст для игрока без JSON или служебных пометок."
@@ -84,13 +87,15 @@ func (m *RouterAI) Judge(ctx context.Context, turn adventure.TurnContext) (adven
 		actions[action.ID] = action.Example
 	}
 	answer, err := m.complete(ctx, "judge", judgePrompt, struct {
-		Input   string                  `json:"input"`
-		World   adventure.WorldFrame    `json:"world"`
-		Actions map[string]string       `json:"actions"`
-		Targets []adventure.SceneTarget `json:"targets,omitempty"`
-		Recent  []string                `json:"recent,omitempty"`
-		Memory  *adventure.RecalledTurn `json:"memory,omitempty"`
-	}{turn.Input, turn.World, actions, turn.Scene.Targets, turn.Recent, turn.Memory}, 240, 0.1)
+		Input       string                  `json:"input"`
+		World       adventure.WorldFrame    `json:"world"`
+		Actions     map[string]string       `json:"actions"`
+		Targets     []adventure.SceneTarget `json:"targets,omitempty"`
+		Recent      []string                `json:"recent,omitempty"`
+		Memory      *adventure.RecalledTurn `json:"memory,omitempty"`
+		Speakers    []adventure.SceneTarget `json:"speakers,omitempty"`
+		LastSpeaker string                  `json:"last_speaker_id,omitempty"`
+	}{turn.Input, turn.World, actions, turn.Scene.Targets, turn.Recent, turn.Memory, turn.Scene.Speakers, turn.LastSpeakerID}, 240, 0.1)
 	if err != nil {
 		return adventure.Decision{}, err
 	}
@@ -99,7 +104,7 @@ func (m *RouterAI) Judge(ctx context.Context, turn adventure.TurnContext) (adven
 		return adventure.Decision{}, errors.New("RouterAI did not return an action")
 	}
 	if _, supported := actions[decision.Action]; !supported && !adventure.IsAttackAction(decision.Action) &&
-		decision.Action != "improvise" && decision.Action != "blocked" {
+		decision.Action != "improvise" && decision.Action != "blocked" && decision.Action != "talk_npc" {
 		decision.Action = "blocked"
 	}
 	return decision, nil
@@ -117,14 +122,15 @@ func (m *RouterAI) narrate(ctx context.Context, turn adventure.TurnContext, resu
 	if result.Ending != "" {
 		return adventure.Narration{Text: result.Confirmed}, nil
 	}
+	if result.Speech != nil {
+		return m.speak(ctx, turn, result, emit)
+	}
+	if result.Brief {
+		return adventure.Narration{Text: result.Confirmed}, nil
+	}
 	world := turn.World
 	world.Issue = ""
 	prompt := narratorPrompt
-	if result.Status == "resolved" && result.Outcome != adventure.Improvised &&
-		(result.Outcome == "combat_started" || turn.Scene.Opponent != "" || turn.Scene.Title != world.Place) {
-		prompt = atmospherePrompt
-		world = adventure.WorldFrame{Place: world.Place, View: world.View}
-	}
 	data := struct {
 		Input   string               `json:"input"`
 		World   adventure.WorldFrame `json:"world"`
@@ -139,7 +145,7 @@ func (m *RouterAI) narrate(ctx context.Context, turn adventure.TurnContext, resu
 		if result.Confirmed == "" || result.Outcome == adventure.Improvised || result.Reason == "scene_limit" {
 			prefix = ""
 		}
-		generated, err := m.streamNarration(ctx, prompt+narrationStreamFormat, data, func(text string) {
+		generated, err := m.streamNarration(ctx, "narrate", prompt+narrationStreamFormat, data, 240, 0.2, func(text string) {
 			emit(prefix + text)
 			prefix = ""
 		})
@@ -159,6 +165,33 @@ func (m *RouterAI) narrate(ctx context.Context, turn adventure.TurnContext, resu
 		return adventure.Narration{}, errors.New("RouterAI did not return narration")
 	}
 	return adventure.ComposeGeneratedNarration(result, selected.Text), nil
+}
+
+func (m *RouterAI) speak(ctx context.Context, turn adventure.TurnContext, result adventure.Outcome, emit func(string)) (adventure.Narration, error) {
+	data := struct {
+		Speaker *adventure.SpeechContext `json:"speaker"`
+		Input   string                   `json:"input"`
+		Place   string                   `json:"place"`
+		History []string                 `json:"dialogue,omitempty"`
+	}{result.Speech, turn.Input, turn.World.Place, turn.DialogueHistory}
+	var generated string
+	var err error
+	if emit == nil {
+		generated, err = m.complete(ctx, "npc", npcPrompt, data, 100, 0.3)
+	} else {
+		prefix := result.Speech.Name + " говорит: «"
+		if result.Speech.Canon != "" {
+			prefix = result.Speech.Canon + "\n\n" + prefix
+		}
+		generated, err = m.streamNarration(ctx, "npc", npcPrompt, data, 100, 0.3, func(text string) {
+			emit(prefix + text)
+			prefix = ""
+		})
+	}
+	if err != nil {
+		return adventure.Narration{}, err
+	}
+	return adventure.ComposeSpeech(result, generated), nil
 }
 
 func decodeRouterJSON(answer string, destination any) error {
@@ -199,9 +232,13 @@ func (m *RouterAI) startCompletion(ctx context.Context, phase, prompt string, da
 	if err != nil {
 		return nil, entry, err
 	}
+	model, provider := routerModel, routerProvider
+	if phase == "npc" {
+		model, provider = npcModel, npcProvider
+	}
 	payload := map[string]any{
-		"model":      routerModel,
-		"provider":   map[string]any{"only": []string{routerProvider}, "allow_fallbacks": false},
+		"model":      model,
+		"provider":   map[string]any{"only": []string{provider}, "allow_fallbacks": false},
 		"messages":   []routerMessage{{"system", prompt}, {"user", string(user)}},
 		"max_tokens": maxTokens, "temperature": temperature, "stream": stream,
 		"reasoning": map[string]bool{"enabled": false}, "include_reasoning": false,

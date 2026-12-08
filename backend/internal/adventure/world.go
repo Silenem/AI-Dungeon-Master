@@ -116,6 +116,9 @@ func (s *Story) PromptWorld(snapshot domain.Snapshot, state *game.State) WorldFr
 			condition = "ранен"
 		}
 		frame.Combat = fmt.Sprintf("раунд %d, %s %s, %s", state.Combat.Round, opponent.Name, condition, zone)
+		if !state.Combat.ActionAvailable {
+			frame.Combat += ", основное действие потрачено"
+		}
 	}
 	return frame
 }

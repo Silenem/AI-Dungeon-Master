@@ -11,8 +11,8 @@ import (
 	"unicode/utf8"
 )
 
-func (m *RouterAI) streamNarration(ctx context.Context, prompt string, data any, emit func(string)) (string, error) {
-	res, entry, err := m.startCompletion(ctx, "narrate", prompt, data, 240, 0.2, true)
+func (m *RouterAI) streamNarration(ctx context.Context, phase, prompt string, data any, maxTokens int, temperature float64, emit func(string)) (string, error) {
+	res, entry, err := m.startCompletion(ctx, phase, prompt, data, maxTokens, temperature, true)
 	if err != nil {
 		return "", err
 	}

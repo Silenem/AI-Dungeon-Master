@@ -15,6 +15,7 @@ type Turn struct {
 	Result      json.RawMessage  `json:"result"`
 	Narration   *string          `json:"narration"`
 	DetailID    string           `json:"detail_id,omitempty"`
+	SpeakerID   string           `json:"speaker_id,omitempty"`
 	Checkpoint  *StoryCheckpoint `json:"checkpoint,omitempty"`
 }
 

@@ -16,12 +16,14 @@ type Master interface {
 }
 
 type TurnContext struct {
-	Input   string
-	Scene   Scene
-	World   WorldFrame
-	Recent  []string
-	Memory  *RecalledTurn
-	Details []Detail
+	Input           string
+	Scene           Scene
+	World           WorldFrame
+	Recent          []string
+	Memory          *RecalledTurn
+	Details         []Detail
+	LastSpeakerID   string
+	DialogueHistory []string
 }
 
 type RecalledTurn struct {
@@ -58,7 +60,6 @@ func (s *Story) AvailableDetails(snapshot domain.Snapshot, facts map[string]bool
 		return nil
 	}
 	recent := snapshot.RecentTurns
-	recent = recent[max(0, len(recent)-5):]
 	var options []Detail
 	for _, entry := range s.Details[snapshot.Adventure.Location] {
 		if entry.When.Match(facts) && !slices.ContainsFunc(recent, func(turn *domain.Turn) bool { return turn.DetailID == entry.ID }) {
@@ -71,6 +72,9 @@ func (s *Story) AvailableDetails(snapshot domain.Snapshot, facts map[string]bool
 type Decision struct {
 	Action   string `json:"action"`
 	TargetID string `json:"target_id,omitempty"`
+	Topic    string `json:"topic,omitempty"`
+	Address  string `json:"address,omitempty"`
+	Move     string `json:"move,omitempty"`
 	domain.StoryCheckpoint
 }
 
@@ -130,5 +134,8 @@ func normalized(text string) string {
 }
 
 func (ScriptedMaster) Narrate(_ context.Context, _ TurnContext, result Outcome) (Narration, error) {
+	if result.Speech != nil {
+		return ComposeSpeech(result, ""), nil
+	}
 	return Narration{Text: result.Confirmed}, nil
 }

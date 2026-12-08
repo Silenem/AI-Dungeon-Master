@@ -30,6 +30,8 @@ type Story struct {
 	Messages     map[string]string       `json:"messages"`
 	Context      contextRules            `json:"world_context"`
 	Details      map[string][]detailRule `json:"narration_details"`
+	Revisits     map[string][]sceneLine  `json:"revisits"`
+	NPCAnswers   map[string]npcAnswer    `json:"npc_answers"`
 	rules        game.Rules
 }
 
@@ -41,12 +43,17 @@ type location struct {
 }
 
 func (l location) describe(facts map[string]bool) string {
-	for _, line := range l.Variants {
+	text, _ := l.description(facts)
+	return text
+}
+
+func (l location) description(facts map[string]bool) (string, int) {
+	for index, line := range l.Variants {
 		if line.When.Match(facts) {
-			return line.Text
+			return line.Text, index + 1
 		}
 	}
-	return l.Description
+	return l.Description, 0
 }
 
 type sceneLine struct {

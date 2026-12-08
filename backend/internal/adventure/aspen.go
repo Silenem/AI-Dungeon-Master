@@ -25,19 +25,23 @@ type Option struct {
 }
 
 type Scene struct {
-	Title       string        `json:"title"`
-	Description string        `json:"description"`
-	Objective   string        `json:"objective,omitempty"`
-	Options     []Option      `json:"options"`
-	Opponent    string        `json:"-"`
-	Targets     []SceneTarget `json:"-"`
+	Title          string        `json:"title"`
+	Description    string        `json:"description"`
+	Objective      string        `json:"objective,omitempty"`
+	Options        []Option      `json:"options"`
+	Opponent       string        `json:"-"`
+	Targets        []SceneTarget `json:"-"`
+	Speakers       []SceneTarget `json:"-"`
+	CombatDistance int           `json:"-"`
 }
 
 type Outcome struct {
 	game.Result
-	Confirmed string `json:"confirmed"`
-	Location  string `json:"location"`
-	Ending    string `json:"ending,omitempty"`
+	Confirmed string         `json:"confirmed"`
+	Location  string         `json:"location"`
+	Ending    string         `json:"ending,omitempty"`
+	Speech    *SpeechContext `json:"-"`
+	Brief     bool           `json:"-"`
 }
 
 func (s *Story) Initial(character *data.Character) (domain.Snapshot, error) {
@@ -81,16 +85,20 @@ func (s *Story) Describe(snapshot domain.Snapshot, state *game.State) Scene {
 		return scene
 	}
 	add := func(id, example string) { scene.Options = append(scene.Options, Option{id, example}) }
+	for _, npc := range s.presentNPCs(progress.Location, state) {
+		scene.Speakers = append(scene.Speakers, npc.SceneTarget)
+	}
 	if state.Mode == "combat" {
 		enemy := s.combatEncounter(state, progress.Location)
 		scene.Opponent = enemy.Name
 		scene.Targets = []SceneTarget{{ID: enemy.ID, Name: enemy.Name}}
+		scene.CombatDistance = state.World.DistanceFeet[state.HeroID+":"+enemy.ID]
 		target, approach := "противника", "Подхожу вплотную"
 		if enemy.ID == "klim" {
 			target, approach = "Клима", "Подхожу к Климу вплотную"
 		}
 		if state.Combat != nil && state.Combat.MovementLeft > 0 {
-			feet := state.World.DistanceFeet[state.HeroID+":"+enemy.ID]
+			feet := scene.CombatDistance
 			if feet > 5 {
 				add("move_close", approach)
 			}
@@ -116,9 +124,7 @@ func (s *Story) Describe(snapshot domain.Snapshot, state *game.State) Scene {
 		add("end_turn", "Завершаю боевой ход")
 		return scene
 	}
-	for _, npc := range s.presentNPCs(progress.Location, state) {
-		scene.Targets = append(scene.Targets, npc.SceneTarget)
-	}
+	scene.Targets = scene.Speakers
 	for _, option := range place.Options {
 		if option.When.Match(state.World.Facts) &&
 			(option.Object == "" || state.World.Objects[option.Object].Item != nil) &&
@@ -129,6 +135,12 @@ func (s *Story) Describe(snapshot domain.Snapshot, state *game.State) Scene {
 	}
 	if s.Metadata.Version >= 5 {
 		addOpenSceneOptions(&scene, progress.Location)
+		if !state.World.Facts["tina_safe"] && !state.World.Facts["curse_ended"] {
+			switch progress.Location {
+			case "tavern", "square", "well":
+				add("follow_mill", "Ищу дорогу к старой мельнице вдоль канала")
+			}
+		}
 	}
 	if inventoryItem(state, "healing_potion") != nil && state.Hero.HP < heroMaxHP(state.Hero) {
 		add("drink", "Пью зелье лечения")
@@ -148,18 +160,45 @@ func (s *Story) Resolve(snapshot domain.Snapshot, state *game.State, decision De
 	}
 	progress := *snapshot.Adventure
 	snapshot.Adventure = &progress
+	if s.Metadata.Version >= 5 {
+		if progress.Visits == nil {
+			progress.Visits = make(map[string]int)
+		} else {
+			progress.Visits = maps.Clone(progress.Visits)
+		}
+		_, seen := s.Locations[progress.Location].description(state.World.Facts)
+		progress.Visits[progress.Location] = seen
+	}
 	scene := s.Describe(snapshot, state)
 	var result game.Result
 	var confirmed string
+	var speech *SpeechContext
 	resolver := game.Resolver{Rules: s.rules, RollDie: roll}
+	decision = s.resolveIntent(scene, progress.Location, decision, input)
 	switch {
+	case decision.Action == talkNPC:
+		speech = s.speech(progress.Location, state, decision, "")
+		if speech == nil {
+			result, confirmed = rejected("speaker_unavailable", "Этого собеседника сейчас нет рядом. Можно обратиться к присутствующим.")
+		} else {
+			result = game.Result{Status: game.StatusResolved, Outcome: talkNPC}
+			confirmed = speech.Canon
+			if confirmed == "" {
+				confirmed = "Разговор с персонажем «" + speech.Name + "»."
+			}
+		}
 	case state.Mode != "combat" && IsAttackAction(decision.Action):
 		result, confirmed = s.attackFromScene(state, progress.Location, resolver, decision)
 	case state.Mode == "combat" && IsAttackAction(decision.Action) && decision.TargetID != "" &&
 		decision.TargetID != s.combatEncounter(state, progress.Location).ID:
 		result, confirmed = rejected("wrong_combat_target", "Эта цель не участвует в текущем бою.")
+	case state.Mode == "combat":
+		result, confirmed = s.resolveCombatTurn(state, progress.Location, resolver, decision)
 	case hasOption(scene, decision.Action):
 		result, confirmed = s.apply(state, &progress, resolver, decision.Action, input)
+		if result.Status == game.StatusResolved {
+			speech = s.speech(progress.Location, state, decision, confirmed)
+		}
 	default:
 		result, confirmed = s.resolveUnlisted(state, progress.Location, decision.Action, input)
 	}
@@ -169,7 +208,12 @@ func (s *Story) Resolve(snapshot domain.Snapshot, state *game.State, decision De
 	if progress.Ending != "" {
 		confirmed += " " + s.Endings[progress.Ending]
 	}
-	outcome := Outcome{Result: result, Confirmed: strings.TrimSpace(confirmed), Location: progress.Location, Ending: progress.Ending}
+	outcome := Outcome{
+		Result: result, Confirmed: strings.TrimSpace(confirmed), Location: progress.Location, Ending: progress.Ending,
+		Speech: speech, Brief: snapshot.Mode == "combat" || state.Mode == "combat" ||
+			strings.HasPrefix(decision.Action, "go_") || decision.Action == "follow_mill" ||
+			decision.Action == "observe" || result.Status != game.StatusResolved,
+	}
 	snapshot, err := state.SaveInto(snapshot)
 	return snapshot, outcome, err
 }
@@ -177,11 +221,6 @@ func (s *Story) Resolve(snapshot domain.Snapshot, state *game.State, decision De
 func (s *Story) apply(state *game.State, progress *domain.AdventureProgress, resolver game.Resolver, action, input string) (game.Result, string) {
 	facts := state.World.Facts
 	ok := game.Result{Status: game.StatusResolved, Outcome: "applied"}
-	if state.Mode == "combat" {
-		enemy := s.combatEncounter(state, progress.Location)
-		result, message := combatAction(state, resolver, enemy.opponent(facts), action)
-		return finishCombat(state, enemy, result, message)
-	}
 	if result, message, handled := s.applyOpenScene(state, progress, resolver, action, input); handled {
 		return result, message
 	}
@@ -194,8 +233,7 @@ func (s *Story) apply(state *game.State, progress *domain.AdventureProgress, res
 		}
 	}
 	if strings.HasPrefix(action, "go_") {
-		progress.Location = strings.TrimPrefix(action, "go_")
-		description := s.Locations[progress.Location].describe(facts)
+		description := s.arrive(progress, state, strings.TrimPrefix(action, "go_"))
 		if progress.Location == "well" && strings.Contains(normalized(input), "бензин") {
 			description += " Бензина здесь нет, и герой не приносил его с собой."
 		}
@@ -219,8 +257,10 @@ func (s *Story) apply(state *game.State, progress *domain.AdventureProgress, res
 		return result, object.PickupText
 	}
 	switch action {
+	case "follow_mill":
+		return s.followMill(state, progress, resolver, input)
 	case "observe":
-		return ok, s.Locations[progress.Location].describe(facts)
+		return ok, s.arrive(progress, state, progress.Location)
 	case "force_door", "pick_lock", "freeze_lock":
 		return s.openStorehouse(state, resolver, action, input)
 	case "ring_bell":
@@ -359,7 +399,11 @@ func combatAction(state *game.State, resolver game.Resolver, enemy game.Opponent
 		}
 		result = resolver.UseItem(state, game.UseItemArgs{ItemInstanceID: *id, TargetID: state.HeroID})
 	case "equip_sword":
-		result = resolver.SetEquipment(state, game.EquipmentArgs{SlotID: "main_hand", ItemInstanceID: inventoryItem(state, "shortsword")})
+		id := inventoryItem(state, "shortsword")
+		if id == nil {
+			return rejected("no_sword", "У героя нет короткого меча.")
+		}
+		result = resolver.SetEquipment(state, game.EquipmentArgs{SlotID: "main_hand", ItemInstanceID: id})
 	default:
 		return rejected("unknown_combat_action", "Выбери действие, доступное в бою.")
 	}
