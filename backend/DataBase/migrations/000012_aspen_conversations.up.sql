@@ -8,7 +8,27 @@ SET definition = definition || $conversations$
     },
     "lodging": {
       "npcs": ["innkeeper"],
-      "text": "В «Пьяном драконе» есть комнаты наверху. За ночлег договариваются со мной."
+      "text": "Комнаты у меня наверху. Сейчас ключи не выдаю, за ночлег ещё надо договориться со мной."
+    },
+    "underwater_voice": {
+      "npcs": ["tina"],
+      "action": "talk_tina",
+      "aliases": ["под водой", "подвод", "голос", "что ты слышала", "что ты услышала"]
+    },
+    "evidence": {
+      "npcs": ["gurda"],
+      "action": "show_evidence",
+      "aliases": ["бирк", "поминальн", "свидетельство", "улики"]
+    },
+    "testimony": {
+      "npcs": ["gurda"],
+      "action": "write_testimony",
+      "aliases": ["подпиши", "подписать", "письменное признание"]
+    },
+    "dawn": {
+      "npcs": ["vara", "tina"],
+      "action": "hear_vara",
+      "aliases": ["как вы", "как ты", "как тина", "на рассвете", "как девочка"]
     }
   },
   "revisits": {

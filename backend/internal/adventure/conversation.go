@@ -10,8 +10,10 @@ import (
 const talkNPC = "talk_npc"
 
 type npcAnswer struct {
-	NPCs []string `json:"npcs"`
-	Text string   `json:"text"`
+	NPCs    []string `json:"npcs"`
+	Text    string   `json:"text"`
+	Action  string   `json:"action"`
+	Aliases []string `json:"aliases"`
 }
 
 // SpeechContext is assembled from a validated speaker and the resolved action.
@@ -46,7 +48,8 @@ func addressedSpeaker(speakers []SceneTarget, input string) string {
 
 func (s *Story) resolveIntent(scene Scene, location string, decision Decision, input string) Decision {
 	text := normalized(input)
-	question := containsAny(text, "спрашива", "спросить", "расскажи", "скажите", "подскажи", "где ", "куда ", "почему ")
+	question := strings.Contains(input, "?") ||
+		containsAny(text, "спрашива", "спросить", "расскажи", "скажите", "подскажи", "где ", "куда ", "почему ")
 	routeQuestion := containsAny(text, "мельниц") && containsAny(text, "где ", "как дойти", "как пройти", "как попасть", "покажи дорогу")
 	if _, known := s.NPCAnswers["mill"]; routeQuestion && known {
 		decision.Topic = "mill"
@@ -66,8 +69,17 @@ func (s *Story) resolveIntent(scene Scene, location string, decision Decision, i
 		}
 	}
 	if decision.Action == talkNPC {
-		if containsAny(text, "переночев", "ночлег", "снять комнату") {
+		if containsAny(text, "переночев", "ночлег", "комнат") {
 			decision.Topic = "lodging"
+		}
+		for _, option := range scene.Options {
+			for topic, answer := range s.NPCAnswers {
+				if answer.Action == option.ID && slices.Contains(answer.NPCs, decision.TargetID) &&
+					containsAny(text, answer.Aliases...) {
+					decision.Action, decision.Topic = option.ID, topic
+					return decision
+				}
+			}
 		}
 		return decision
 	}
@@ -96,7 +108,7 @@ func (s *Story) speech(location string, state *game.State, decision Decision, ca
 				continue
 			}
 			if answer, ok := s.NPCAnswers[decision.Topic]; ok && slices.Contains(answer.NPCs, npc.ID) {
-				canon = npc.Name + " говорит: «" + answer.Text + "»."
+				canon = npc.Name + " говорит: «" + strings.TrimSuffix(answer.Text, ".") + "»."
 			}
 		} else if !slices.Contains(npc.Dialogue, decision.Action) ||
 			(!strings.HasPrefix(decision.Action, "talk_") &&
@@ -127,9 +139,12 @@ func ComposeSpeech(result Outcome, text string) Narration {
 		}
 		text = "Мне нечего добавить."
 	}
-	line := speech.Name + " говорит: «" + text + "»"
+	return Narration{Text: SpeechPrefix(*speech) + text + "»"}
+}
+
+func SpeechPrefix(speech SpeechContext) string {
 	if speech.Canon != "" {
-		line = speech.Canon + "\n\n" + line
+		return speech.Canon + "\n\n«"
 	}
-	return Narration{Text: line}
+	return speech.Name + " говорит: «"
 }
