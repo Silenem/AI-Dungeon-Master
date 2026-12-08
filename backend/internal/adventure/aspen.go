@@ -133,7 +133,7 @@ func (s *Story) Describe(snapshot domain.Snapshot, state *game.State) Scene {
 			scene.Options = append(scene.Options, option.Option)
 		}
 	}
-	if s.Metadata.Version >= 5 {
+	if s.Metadata.ID == ID && s.Metadata.Version >= 5 {
 		addOpenSceneOptions(&scene, progress.Location)
 		if !state.World.Facts["tina_safe"] && !state.World.Facts["curse_ended"] {
 			switch progress.Location {

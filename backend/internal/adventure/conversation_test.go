@@ -8,6 +8,25 @@ import (
 	"github.com/Silenem/AI-Dungeon-Master/backend/internal/game"
 )
 
+func TestOtherScenarioDoesNotGetAspenMillInstructions(t *testing.T) {
+	story := testStoryFromMigration(t, "000008_aspen_inquest.up.sql", 5)
+	story.Metadata.ID = "other-scenario"
+	story.NPCAnswers = map[string]npcAnswer{"mill": {NPCs: []string{"innkeeper"}, Text: "Дорога из другого сценария."}}
+	id, snapshot := startTestStory(t, story, data.ClassFighter)
+	state, err := game.LoadState(id, snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scene := story.Describe(snapshot, state)
+	if hasOption(scene, "follow_mill") {
+		t.Fatal("the model would get Aspen Ford's mill route as an available action")
+	}
+	decision := story.resolveIntent(scene, "tavern", Decision{Action: "improvise"}, "Где мельница?")
+	if decision.Action != "improvise" || decision.TargetID != "" || decision.Topic != "" {
+		t.Fatalf("Aspen Ford's mill shortcut overrode the other scenario: %+v", decision)
+	}
+}
+
 func TestMillQuestionAndCanalLeadThroughTheStory(t *testing.T) {
 	story := testStoryFromMigration(t, "000008_aspen_inquest.up.sql", 5)
 	story.SceneNPCs = map[string][]sceneNPC{"tavern": {{SceneTarget: SceneTarget{ID: "innkeeper", Name: "Трактирщик"}}}}

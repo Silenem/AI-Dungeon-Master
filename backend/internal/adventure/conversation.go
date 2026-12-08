@@ -53,7 +53,7 @@ func (s *Story) resolveIntent(scene Scene, location string, decision Decision, i
 	question := strings.Contains(input, "?") ||
 		containsAny(text, "спрашива", "спросить", "расскажи", "скажите", "подскажи", "где ", "куда ", "почему ")
 	routeQuestion := containsAny(text, "мельниц") && containsAny(text, "где ", "как дойти", "как пройти", "как попасть", "покажи дорогу")
-	if _, known := s.NPCAnswers["mill"]; routeQuestion && known {
+	if _, known := s.NPCAnswers["mill"]; s.Metadata.ID == ID && routeQuestion && known {
 		decision.Topic = "mill"
 		if id := addressedSpeaker(scene.Speakers, text); id != "" {
 			decision.TargetID = id
@@ -65,7 +65,7 @@ func (s *Story) resolveIntent(scene Scene, location string, decision Decision, i
 			return decision
 		}
 	}
-	if _, known := s.NPCAnswers["lodging"]; known && location == "tavern" && question &&
+	if _, known := s.NPCAnswers["lodging"]; s.Metadata.ID == ID && known && location == "tavern" && question &&
 		containsAny(text, "переночев", "ночлег", "комнат") {
 		id := addressedSpeaker(scene.Speakers, text)
 		if id == "" && containsAny(text, "хозяин", "комнат", "ночлег") {
@@ -99,7 +99,7 @@ func (s *Story) resolveIntent(scene Scene, location string, decision Decision, i
 	if scene.Opponent != "" {
 		return combatIntent(scene, decision, text)
 	}
-	if hasOption(scene, "follow_mill") && !question &&
+	if s.Metadata.ID == ID && hasOption(scene, "follow_mill") && !question &&
 		!containsAny(text, "не иду", "не хочу идти", "не пойду", "отхожу от", "возвращаюсь от") &&
 		containsAny(text, "мельниц", "к каналу", "вдоль канал", "по следам", "по нижней тропе", "на кашель") &&
 		containsAny(text, "иду", "пойду", "ищу", "искать", "отправля", "направля", "следую", "спускаюсь", "шагаю") {
