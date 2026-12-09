@@ -226,13 +226,14 @@ body.light-theme .hero-stage::before {
 .auth-card__art {
   display: grid;
   place-items: center;
-  margin: -16px 0 22px;
+  margin: -28px -30px 22px;
+  background: #4c6971;
 }
 
 .auth-card__art img {
   display: block;
   width: auto;
-  height: clamp(190px, 30vh, 274px);
+  height: clamp(228px, 39vh, 350px);
   max-width: 100%;
   object-fit: contain;
 }
@@ -410,5 +411,6 @@ body.light-theme .hero-stage::before {
   .ornate-frame { padding: 16px; }
   .hero-info { display: none; }
   .auth-card { padding: 22px 20px; }
-  .auth-card__art { margin-top: -12px; }
+  .auth-card__art { margin: -22px -20px 20px; }
+  .auth-card__art img { height: clamp(225px, 38vh, 320px); }
 }
