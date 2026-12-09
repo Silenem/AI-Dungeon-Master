@@ -264,6 +264,13 @@ func (s *Story) apply(state *game.State, progress *domain.AdventureProgress, res
 	case "force_door", "pick_lock", "freeze_lock":
 		return s.openStorehouse(state, resolver, action, input)
 	case "ring_bell":
+		if reminder := s.Messages["bell_needs_names"]; reminder != "" {
+			text := strings.ReplaceAll(normalized(input), "ё", "е")
+			if !containsAny(text, "имен", "отпева", "отпеть", "помина") ||
+				containsAny(text, "не называ", "без имен", "не отпева", "не помина") {
+				return rejected("names_not_spoken", reminder)
+			}
+		}
 		id := inventoryItem(state, "bell_clapper")
 		if id == nil {
 			return rejected("missing_clapper", "У героя нет языка колокола.")

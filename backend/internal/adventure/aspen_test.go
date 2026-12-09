@@ -91,6 +91,30 @@ func TestBellReturnedThroughStoredGlobalEvents(t *testing.T) {
 	}
 }
 
+func TestInquestBellRequiresThePlayerToNameTheDead(t *testing.T) {
+	story := testStoryFromMigration(t, "000008_aspen_inquest.up.sql", 5)
+	story.Messages["bell_needs_names"] = "Сначала назови погибших."
+	id, snapshot := startTestStory(t, story, data.ClassFighter)
+	snapshot.Adventure.Location = "tower"
+	state, err := game.LoadState(id, snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fact := range []string{"bell_empty", "clapper_taken", "register_read", "tina_safe"} {
+		state.World.Facts[fact] = true
+	}
+	state.Hero.Inventory = append(state.Hero.Inventory, *object("bell_clapper").Item)
+	decision := Decision{Action: "ring_bell"}
+	next, refused, err := story.Resolve(snapshot, state, decision, "Звоню в колокол, имён не называю", nil)
+	if err != nil || refused.Reason != "names_not_spoken" || state.World.Facts["curse_ended"] || inventoryItem(state, "bell_clapper") == nil {
+		t.Fatalf("ringing without naming changed the world: %+v, %v", refused, err)
+	}
+	_, completed, err := story.Resolve(next, state, decision, "Называю имена погибших и звоню в колокол", nil)
+	if err != nil || completed.Status != game.StatusResolved || !state.World.Facts["curse_ended"] {
+		t.Fatalf("the named rite did not lift the curse: %+v, %v", completed, err)
+	}
+}
+
 func TestStorehouseUsesTheApproachAndRequiresTools(t *testing.T) {
 	story := testStory(t)
 	for _, tc := range []struct {
