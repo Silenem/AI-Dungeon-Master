@@ -267,6 +267,7 @@ type SessionSummary struct {
 	ID            uuid.UUID `json:"id"`
 	CharacterID   uuid.UUID `json:"character_id"`
 	CharacterName string    `json:"character_name"`
+	ScenarioTitle string    `json:"scenario_title"`
 	ScenarioID    string    `json:"scenario_id"`
 	Status        string    `json:"status"`
 	LastPlayedAt  time.Time `json:"last_played_at"`
@@ -274,8 +275,9 @@ type SessionSummary struct {
 
 func (s *Storage) ListSessionsForUser(ctx context.Context, userID uuid.UUID) ([]SessionSummary, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT s.id, c.id, c.name, s.scenario_id, s.status, s.last_played_at
+		SELECT s.id, c.id, c.name, COALESCE(sc.title, ''), s.scenario_id, s.status, s.last_played_at
 		FROM sessions s JOIN characters c ON c.id = s.character_id
+		LEFT JOIN scenarios sc ON sc.id = s.scenario_id AND sc.version = s.scenario_version
 		WHERE c.user_id = $1 ORDER BY s.last_played_at DESC, s.id
 	`, userID)
 	if err != nil {
@@ -285,7 +287,7 @@ func (s *Storage) ListSessionsForUser(ctx context.Context, userID uuid.UUID) ([]
 	result := make([]SessionSummary, 0)
 	for rows.Next() {
 		var item SessionSummary
-		if err := rows.Scan(&item.ID, &item.CharacterID, &item.CharacterName, &item.ScenarioID, &item.Status, &item.LastPlayedAt); err != nil {
+		if err := rows.Scan(&item.ID, &item.CharacterID, &item.CharacterName, &item.ScenarioTitle, &item.ScenarioID, &item.Status, &item.LastPlayedAt); err != nil {
 			return nil, err
 		}
 		result = append(result, item)

@@ -6,6 +6,7 @@ import MyCharacters from './MyCharacters.jsx';
 import CharacterDetails from './CharacterDetails.jsx';
 import StorySelect from './StorySelect.jsx';
 import SavedAdventure from './SavedAdventure.jsx';
+import MyAdventures from './MyAdventures.jsx';
 import { loginPath } from './api.js';
 import { useResource } from './useResource.js';
 import './App.css';
@@ -30,8 +31,9 @@ function AccountLayout() {
           <nav className="top-nav" aria-label="Главное меню">
             <div className="nav-links">
               <Link className="logo" to="/">✦ AI Dungeon Master</Link>
-              <NavLink to="/my_characters">Персонажи</NavLink>
+              <NavLink to="/my_characters">Мои персонажи</NavLink>
               <NavLink to="/stories">Приключения</NavLink>
+              <NavLink to="/my_adventures">Мои прохождения</NavLink>
             </div>
             <div className="nav-actions">
               <button type="button" className="theme-toggle" onClick={() => setTheme(current => current === 'dark' ? 'light' : 'dark')}>
@@ -73,6 +75,7 @@ export default function App() {
         <Route path="/characters/new" element={<CreateCharacter />} />
         <Route path="/characters/:id" element={<CharacterDetails />} />
         <Route path="/stories" element={<StorySelect />} />
+        <Route path="/my_adventures" element={<MyAdventures />} />
         <Route path="/play" element={<Navigate to="/stories" replace />} />
         <Route path="/play/:id" element={<SavedAdventure />} />
         <Route path="*" element={<PageNotFound />} />

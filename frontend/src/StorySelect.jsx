@@ -3,8 +3,6 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from './api.js';
 import { useResource } from './useResource.js';
 
-const storyStatus = { active: 'Сохранено', completed: 'Завершено', failed: 'Прервано' };
-
 function AdventureConfirmation({ scenario, hero, onDismiss }) {
   const dialog = useRef(null);
   const [starting, setStarting] = useState(false);
@@ -56,7 +54,6 @@ function AdventureConfirmation({ scenario, hero, onDismiss }) {
 }
 
 export default function StorySelect() {
-  const { data: sessions, error } = useResource('/sessions');
   const { data: characters, error: charactersError } = useResource('/characters');
   const { data: scenarios, error: scenarioError } = useResource('/scenarios');
   const [params, setParams] = useSearchParams();
@@ -78,7 +75,7 @@ export default function StorySelect() {
 
   return (
     <main className="profile-page">
-      <h1>Мои приключения</h1>
+      <h1>Приключения</h1>
       {scenario && <section className="profile-panel story-preview">
         <h2>{scenario.title}</h2>
         <p>{scenario.description}</p>
@@ -108,22 +105,6 @@ export default function StorySelect() {
       {scenario && hero && <AdventureConfirmation key={scenario.id + ':' + hero.id} scenario={scenario} hero={hero} onDismiss={() => choose(null)} />}
       {scenarioError && <p role="alert">{scenarioError}</p>}
       {scenarios && scenarioId && !scenario && <p role="alert">Приключение недоступно. <Link to="/stories">К приключениям</Link></p>}
-      {error && <p role="alert">{error}</p>}
-      {!sessions && !error && <p role="status">Загружаем прохождения…</p>}
-      {sessions?.length === 0 && <p>Сохранённых прохождений пока нет.</p>}
-      {sessions?.length > 0 && (
-        <ul className="game-list">
-          {sessions.map(session => (
-            <li className="game-card" key={session.id}>
-              <div>
-                <h2><Link to={'/play/' + session.id}>{session.character_name}</Link></h2>
-                <p>{storyStatus[session.status] || session.status} · {new Date(session.last_played_at).toLocaleString('ru-RU')}</p>
-              </div>
-              <Link className="btn-primary" to={'/play/' + session.id}>{session.status === 'active' ? 'Продолжить' : 'Открыть сохранение'}</Link>
-            </li>
-          ))}
-        </ul>
-      )}
     </main>
   );
 }

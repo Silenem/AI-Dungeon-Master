@@ -16,14 +16,15 @@ function apiFailure(message, status) {
 }
 
 async function request(path, { method = 'GET', signal, body, accept } = {}) {
+  const form = body instanceof FormData;
   const response = await fetch('/api' + path, {
     method,
     signal,
     headers: {
       ...(accept && { Accept: accept }),
-      ...(body !== undefined && { 'Content-Type': 'application/json' }),
+      ...(body !== undefined && !form && { 'Content-Type': 'application/json' }),
     },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: form ? body : JSON.stringify(body),
   });
   if (response.status === 401 && !signal?.aborted) {
     window.location.replace(loginPath());

@@ -11,7 +11,7 @@ function LegacyAdventure({ session }) {
   const turn = session.state?.last_turn;
   return (
     <main className="profile-page detail-copy">
-      <Link to="/stories">← Мои приключения</Link>
+      <Link to="/my_adventures">← Мои прохождения</Link>
       <h1>Сохранённое прохождение</h1>
       <section className="profile-panel story-preview">
         <p>Это сохранение открыто для просмотра.</p>
@@ -168,7 +168,7 @@ function Adventure({ initial }) {
     setError('');
     try {
       await api(path + '/save', { method: 'POST' });
-      navigate('/stories');
+      navigate('/my_adventures');
     } catch (failure) {
       setError(failure.message);
       setActivity('');
@@ -246,7 +246,7 @@ export default function SavedAdventure() {
   if (error || !session) {
     return (
       <main className="profile-page">
-        <Link to="/stories">← Мои приключения</Link>
+        <Link to="/my_adventures">← Мои прохождения</Link>
         {error ? <p role="alert">{error}</p> : <p role="status">Загружаем прохождение…</p>}
       </main>
     );

@@ -1,11 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"image/jpeg"
 	"io"
 	"mime"
 	"net/http"
@@ -26,6 +29,8 @@ import (
 const (
 	sessionCookie = "aidm_session"
 	sessionTTL    = 12 * time.Hour
+	avatarMaxSize = 384
+	avatarMaxBody = 512 << 10
 )
 
 type accountAPI struct {
@@ -166,7 +171,15 @@ func (a *accountAPI) updateProfile(w http.ResponseWriter, r *http.Request) {
 		Nickname  string  `json:"nickname"`
 		AvatarURL *string `json:"avatar_url"`
 	}
-	if !readJSON(w, r, &input) {
+	var uploadedAvatar *string
+	mediaType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if mediaType == "multipart/form-data" {
+		nickname, avatar, ok := readAvatarForm(w, r)
+		if !ok {
+			return
+		}
+		input.Nickname, uploadedAvatar = nickname, &avatar
+	} else if !readJSON(w, r, &input) {
 		return
 	}
 	nickname := strings.TrimSpace(input.Nickname)
@@ -174,7 +187,7 @@ func (a *accountAPI) updateProfile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "Имя должно содержать от 2 до 40 символов.")
 		return
 	}
-	var avatar *string
+	avatar := uploadedAvatar
 	if input.AvatarURL != nil {
 		value := strings.TrimSpace(*input.AvatarURL)
 		if value != "" {
@@ -190,7 +203,7 @@ func (a *accountAPI) updateProfile(w http.ResponseWriter, r *http.Request) {
 	err := a.db.QueryRow(r.Context(), `
 		UPDATE users SET nickname = $2, avatar_url = CASE WHEN $4 THEN $3::text ELSE avatar_url END WHERE id = $1
 		RETURNING id::text, email, nickname, avatar_url
-	`, userID, nickname, avatar, input.AvatarURL != nil).Scan(&profile.ID, &profile.Email, &profile.Nickname, &profile.AvatarURL)
+	`, userID, nickname, avatar, uploadedAvatar != nil || input.AvatarURL != nil).Scan(&profile.ID, &profile.Email, &profile.Nickname, &profile.AvatarURL)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		a.setCookie(w, "", -1)
@@ -200,6 +213,46 @@ func (a *accountAPI) updateProfile(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeJSON(w, http.StatusOK, profile)
 	}
+}
+
+func readAvatarForm(w http.ResponseWriter, r *http.Request) (string, string, bool) {
+	r.Body = http.MaxBytesReader(w, r.Body, avatarMaxBody)
+	if err := r.ParseMultipartForm(avatarMaxBody); err != nil {
+		var sizeError *http.MaxBytesError
+		if errors.As(err, &sizeError) {
+			writeError(w, http.StatusRequestEntityTooLarge, "Подготовленная аватарка слишком большая.")
+		} else {
+			writeError(w, http.StatusBadRequest, "Не удалось прочитать форму профиля.")
+		}
+		return "", "", false
+	}
+	defer r.MultipartForm.RemoveAll()
+	file, _, err := r.FormFile("avatar")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "Выберите файл аватарки.")
+		return "", "", false
+	}
+	defer file.Close()
+	config, err := jpeg.DecodeConfig(file)
+	if err != nil || config.Width > avatarMaxSize || config.Height > avatarMaxSize {
+		writeError(w, http.StatusBadRequest, "Не удалось прочитать изображение аватарки.")
+		return "", "", false
+	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		writeError(w, http.StatusBadRequest, "Не удалось прочитать изображение аватарки.")
+		return "", "", false
+	}
+	image, err := jpeg.Decode(file)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "Не удалось прочитать изображение аватарки.")
+		return "", "", false
+	}
+	var encoded bytes.Buffer
+	if err := jpeg.Encode(&encoded, image, &jpeg.Options{Quality: 90}); err != nil {
+		writeError(w, http.StatusInternalServerError, "Не удалось сохранить изображение аватарки.")
+		return "", "", false
+	}
+	return r.FormValue("nickname"), "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(encoded.Bytes()), true
 }
 
 func (a *accountAPI) logout(w http.ResponseWriter, r *http.Request) {
