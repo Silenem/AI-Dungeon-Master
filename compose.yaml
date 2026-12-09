@@ -1,0 +1,91 @@
+name: aidm-dev-release
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: dungeon
+      POSTGRES_USER: dungeon
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./backend/DataBase/migrations/000001_init_schema.up.sql:/docker-entrypoint-initdb.d/010_init.sql:ro
+      - ./backend/DataBase/migrations/000003_character_sheet.up.sql:/docker-entrypoint-initdb.d/030_character_sheet.sql:ro
+      - ./backend/DataBase/migrations/000004_scenarios.up.sql:/docker-entrypoint-initdb.d/040_scenarios.sql:ro
+      - ./backend/DataBase/migrations/000005_aspen_world.up.sql:/docker-entrypoint-initdb.d/050_aspen_world.sql:ro
+      - ./backend/DataBase/migrations/000006_aspen_voice.up.sql:/docker-entrypoint-initdb.d/060_aspen_voice.sql:ro
+      - ./backend/DataBase/migrations/000007_aspen_reveal.up.sql:/docker-entrypoint-initdb.d/070_aspen_reveal.sql:ro
+      - ./backend/DataBase/migrations/000008_aspen_inquest.up.sql:/docker-entrypoint-initdb.d/080_aspen_inquest.sql:ro
+      - ./backend/DataBase/migrations/000009_aspen_opening.up.sql:/docker-entrypoint-initdb.d/090_aspen_opening.sql:ro
+      - ./backend/DataBase/migrations/000010_scene_npcs.up.sql:/docker-entrypoint-initdb.d/100_scene_npcs.sql:ro
+      - ./backend/DataBase/migrations/000011_innkeeper_profile.up.sql:/docker-entrypoint-initdb.d/110_innkeeper_profile.sql:ro
+      - ./backend/DataBase/migrations/000012_aspen_conversations.up.sql:/docker-entrypoint-initdb.d/120_aspen_conversations.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U dungeon -d dungeon"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:9.4.2
+    restart: unless-stopped
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      xpack.ml.enabled: "false"
+      ES_JAVA_OPTS: "-Xms512m -Xmx512m"
+    volumes:
+      - elasticsearch-data:/usr/share/elasticsearch/data
+
+  backend:
+    image: alpine:3.23
+    restart: unless-stopped
+    user: "65534:65534"
+    command: ["/app/aidm-api"]
+    environment:
+      POSTGRES_URL: postgresql://dungeon:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/dungeon?sslmode=disable
+      REDIS_URL: redis://redis:6379/0
+      ELASTICSEARCH_URL: http://elasticsearch:9200
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      AIDM_MASTER_MODE: ${AIDM_MASTER_MODE:-scripted}
+      AIDM_ROUTERAI_TEST_USER: ${AIDM_ROUTERAI_TEST_USER:-}
+      AIDM_ROUTERAI_KEY_PATH: ${AIDM_ROUTERAI_KEY_PATH:-}
+      AIDM_ROUTERAI_REQUEST_LIMIT: ${AIDM_ROUTERAI_REQUEST_LIMIT:-}
+    volumes:
+      - ./backend/bin/aidm-api:/app/aidm-api:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_started
+
+  frontend:
+    image: nginx:1.28-alpine
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${AIDM_PORT:-18080}:80"
+    volumes:
+      - ./frontend/dist:/usr/share/nginx/html:ro
+      - ./frontend/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - backend
+
+volumes:
+  postgres-data:
+  redis-data:
+  elasticsearch-data:

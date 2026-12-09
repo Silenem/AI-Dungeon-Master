@@ -1,0 +1,6 @@
+services:
+  backend:
+    environment:
+      AIDM_ROUTERAI_KEY_PATH: /run/aidm/routerai-key
+    volumes:
+      - ./secrets/routerai-api-key:/run/aidm/routerai-key:ro
