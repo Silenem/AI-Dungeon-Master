@@ -96,6 +96,9 @@ func (s *Story) PromptWorld(snapshot domain.Snapshot, state *game.State) WorldFr
 	if hero.ClassID == data.ClassMystic {
 		frame.Hero = fmt.Sprintf("ячейки I круга: %d", hero.SpellSlots[1])
 	}
+	if s.Tavern != nil && progress.Tavern != nil && progress.Tavern.Drinks > 0 {
+		frame.Hero = joinState(frame.Hero, s.Tavern.state(progress.Tavern.Drinks))
+	}
 	if inventoryItem(state, "bell_clapper") != nil {
 		frame.Hero = joinState(frame.Hero, "язык колокола у героя")
 	}

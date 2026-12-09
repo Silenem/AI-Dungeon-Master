@@ -1,16 +1,37 @@
 package adventure
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 
 	data "github.com/Silenem/AI-Dungeon-Master/backend/DataBase"
+	"github.com/Silenem/AI-Dungeon-Master/backend/internal/domain"
 	"github.com/Silenem/AI-Dungeon-Master/backend/internal/game"
 )
 
-func TestOpenScenePlaytestInputs(t *testing.T) {
+func testTavern(t *testing.T) *Story {
+	t.Helper()
 	story := testStoryFromMigration(t, "000008_aspen_inquest.up.sql", 5)
+	migration, err := os.ReadFile("../../DataBase/migrations/000013_aspen_tavern.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := bytes.Split(migration, []byte("$tavern$"))
+	if len(parts) != 3 {
+		t.Fatal("tavern migration must contain the authored responses")
+	}
+	if err := json.Unmarshal(parts[1], story); err != nil {
+		t.Fatal(err)
+	}
+	return story
+}
+
+func TestOpenScenePlaytestInputs(t *testing.T) {
+	story := testTavern(t)
 	id, snapshot := startTestStory(t, story, data.ClassFighter)
 	play := func(input, expectedAction string) Outcome {
 		t.Helper()
@@ -56,6 +77,52 @@ func TestOpenScenePlaytestInputs(t *testing.T) {
 	play("Осматриваю колодец и верёвку", "inspect_well")
 	play("Иду по следам Тины вдоль канала", "trace_sluice")
 	play("Иду на кашель", "go_mill")
+}
+
+func TestTavernDrinkingTracksActualServings(t *testing.T) {
+	story := testTavern(t)
+	id, snapshot := startTestStory(t, story, data.ClassFighter)
+	play := func(text string, decision Decision, want string, drinks int) Outcome {
+		t.Helper()
+		payload, err := json.Marshal(snapshot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var reloaded domain.Snapshot
+		if err := json.Unmarshal(payload, &reloaded); err != nil {
+			t.Fatal(err)
+		}
+		state, err := game.LoadState(id, reloaded)
+		if err != nil {
+			t.Fatal(err)
+		}
+		next, outcome, err := story.Resolve(reloaded, state, decision, text, nil)
+		if err != nil || !strings.Contains(outcome.Confirmed, want) || next.Adventure.Tavern == nil || next.Adventure.Tavern.Drinks != drinks {
+			t.Fatalf("%q: %+v, %v", text, outcome, err)
+		}
+		snapshot = next
+		return outcome
+	}
+
+	play("Заказываю пиво", Decision{Action: "improvise"}, "ставит перед тобой кружку", 0)
+	first := play("Пью пиво и требую ещё кружка за кружкой", Decision{Action: tavernOrder}, "Ко второй кружке", 2)
+	if !strings.Contains(first.Confirmed, "первой кружки") {
+		t.Fatal("drinking more than one serving skipped the first stage")
+	}
+	play("Я уже бочку выпил", Decision{Action: tavernDrink}, "Бочка стоит под стойкой", 2)
+	play("Почему я до сих пор не в хлам?", Decision{Action: talkNPC}, "После двух кружек", 2)
+	play("Допиваю ещё одну кружку", Decision{Action: "improvise"}, "Где ты ночуешь?", 3)
+	refused := play("Налей ещё кружку", Decision{Action: tavernDrink}, "больше не налью", 3)
+	if refused.Reason != "tavern_cutoff" {
+		t.Fatalf("the innkeeper did not cut off service: %+v", refused)
+	}
+	state, err := game.LoadState(id, snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hero := story.PromptWorld(snapshot, state).Hero; !strings.Contains(hero, "ты пьян") {
+		t.Fatalf("the model would not see the saved condition: %q", hero)
+	}
 }
 
 func TestUnarmedActionKeepsTheEquippedWeapon(t *testing.T) {

@@ -76,6 +76,15 @@ func (s *Story) resolveIntent(scene Scene, location string, decision Decision, i
 			return decision
 		}
 	}
+	if hasOption(scene, tavernDrink) && !IsAttackAction(decision.Action) {
+		if action := beerIntent(text, question); action != "" {
+			decision.Action = action
+			if action == tavernStatus && containsAny(text, "трактирщик", "хозяин") {
+				decision.TargetID = "innkeeper"
+			}
+			return decision
+		}
+	}
 	if question && !hasOption(scene, decision.Action) && !IsAttackAction(decision.Action) {
 		if id := addressedSpeaker(scene.Speakers, text); id != "" {
 			decision.Action, decision.TargetID = talkNPC, id
@@ -122,6 +131,10 @@ func (s *Story) speech(location string, state *game.State, decision Decision, ca
 			}
 			if answer, ok := s.NPCAnswers[decision.Topic]; ok && slices.Contains(answer.NPCs, npc.ID) {
 				canon = npc.Name + " говорит: «" + strings.TrimSuffix(answer.Text, ".") + "»."
+			}
+		} else if decision.Action == tavernStatus {
+			if npc.ID != "innkeeper" || decision.TargetID != npc.ID {
+				continue
 			}
 		} else if !slices.Contains(npc.Dialogue, decision.Action) ||
 			(!strings.HasPrefix(decision.Action, "talk_") &&

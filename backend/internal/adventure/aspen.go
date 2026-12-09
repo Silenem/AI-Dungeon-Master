@@ -134,7 +134,7 @@ func (s *Story) Describe(snapshot domain.Snapshot, state *game.State) Scene {
 		}
 	}
 	if s.Metadata.ID == ID && s.Metadata.Version >= 5 {
-		addOpenSceneOptions(&scene, progress.Location)
+		addOpenSceneOptions(&scene, progress.Location, s.Tavern != nil)
 		if !state.World.Facts["tina_safe"] && !state.World.Facts["curse_ended"] {
 			switch progress.Location {
 			case "tavern", "square", "well":
@@ -194,7 +194,7 @@ func (s *Story) Resolve(snapshot domain.Snapshot, state *game.State, decision De
 		result, confirmed = rejected("wrong_combat_target", "Эта цель не участвует в текущем бою.")
 	case state.Mode == "combat":
 		result, confirmed = s.resolveCombatTurn(state, progress.Location, resolver, decision)
-	case hasOption(scene, decision.Action):
+	case hasOption(scene, decision.Action) || (decision.Action == tavernStatus && hasOption(scene, tavernDrink)):
 		result, confirmed = s.apply(state, &progress, resolver, decision.Action, input)
 		if result.Status == game.StatusResolved {
 			speech = s.speech(progress.Location, state, decision, confirmed)

@@ -32,6 +32,7 @@ type Story struct {
 	Details      map[string][]detailRule `json:"narration_details"`
 	Revisits     map[string][]sceneLine  `json:"revisits"`
 	NPCAnswers   map[string]npcAnswer    `json:"npc_answers"`
+	Tavern       *tavernRules            `json:"tavern_drinking"`
 	rules        game.Rules
 }
 
@@ -156,6 +157,9 @@ func Load(row *domain.Scenario) (*Story, error) {
 	}
 	if story.Start == "" || story.Locations[story.Start].Title == "" || len(story.Events) == 0 {
 		return nil, errors.New("scenario requires an opening location and global events")
+	}
+	if story.Tavern != nil && len(story.Tavern.Levels) == 0 {
+		return nil, errors.New("tavern drinking requires a progression")
 	}
 	if story.Encounter.ID != "" && !story.Encounter.valid() {
 		return nil, errors.New("invalid legacy encounter")

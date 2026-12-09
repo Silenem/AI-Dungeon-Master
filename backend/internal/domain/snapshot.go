@@ -48,9 +48,15 @@ type Snapshot struct {
 }
 
 type AdventureProgress struct {
-	Location string         `json:"location"`
-	Ending   string         `json:"ending,omitempty"`
-	Visits   map[string]int `json:"visits,omitempty"`
+	Location string          `json:"location"`
+	Ending   string          `json:"ending,omitempty"`
+	Visits   map[string]int  `json:"visits,omitempty"`
+	Tavern   *TavernProgress `json:"tavern,omitempty"`
+}
+
+type TavernProgress struct {
+	Drinks    int  `json:"drinks"`
+	MugServed bool `json:"mug_served,omitempty"`
 }
 
 func (s *Snapshot) UnmarshalJSON(data []byte) error {

@@ -10,12 +10,13 @@ import (
 
 const Improvised = "improvised"
 
-func addOpenSceneOptions(scene *Scene, location string) {
+func addOpenSceneOptions(scene *Scene, location string, servesBeer bool) {
 	switch location {
 	case "tavern":
-		scene.Options = append(scene.Options,
-			Option{"tavern_drink", "Заказываю пиво и остаюсь в таверне"},
-			Option{"tavern_brawl", "Затеваю драку в таверне"})
+		if servesBeer {
+			scene.Options = append(scene.Options, Option{tavernOrder, "Заказываю пиво"}, Option{tavernDrink, "Пью пиво"})
+		}
+		scene.Options = append(scene.Options, Option{"tavern_brawl", "Затеваю драку в таверне"})
 		if hasOption(*scene, "read_letter") {
 			scene.Options = append(scene.Options, Option{"read_letter_brawl", "Открываю письмо, затем затеваю драку в таверне"})
 		}
@@ -36,14 +37,14 @@ func localIntent(scene Scene, input string) string {
 	}
 	brawl := has("драк", "бью", "ударяю", "ударить", "отобрать", "нападаю")
 	read := has("письм") && has("открыва", "вскрыва", "чита") && !has("игнор", "не обращ", "не чита", "не вскрыв", "не открыв")
+	beer := beerIntent(input, has("почему", "насколько", "разве"))
 	switch {
 	case read && brawl && hasOption(scene, "read_letter_brawl"):
 		return "read_letter_brawl"
 	case brawl && hasOption(scene, "tavern_brawl"):
 		return "tavern_brawl"
-	case hasOption(scene, "tavern_drink") && has("пиво", "пива", "эль", "набух", "напива", "напить", "выпить") &&
-		!has("бочк", "выхожу", "ухожу", "не пью", "не пить", "не заказыва"):
-		return "tavern_drink"
+	case beer != "" && hasOption(scene, tavernDrink):
+		return beer
 	case read && hasOption(scene, "read_letter"):
 		return "read_letter"
 	case hasOption(scene, "call_tina") && has("тин") && has("крич", "зову", "позвать", "крик"):
@@ -64,21 +65,12 @@ func (s *Story) applyOpenScene(state *game.State, progress *domain.AdventureProg
 	facts := state.World.Facts
 	outcome := game.Result{Status: game.StatusResolved, Outcome: "applied"}
 	switch action {
-	case "tavern_drink":
-		if npcDefeated(state, "innkeeper") {
-			result, message := rejected("tavern_closed", "За стойкой сейчас некому налить пива.")
-			return result, message, true
+	case tavernOrder, tavernDrink, tavernStatus:
+		if s.Tavern == nil {
+			return game.Result{}, "", false
 		}
-		if facts["tavern_brawl"] {
-			result, message := rejected("tavern_refusal", "После потасовки хозяин убирает кружку и отказывается наливать.")
-			return result, message, true
-		}
-		if facts["tavern_drink"] {
-			facts["tavern_lingered"] = true
-			return outcome, "Хозяин подливает пива. Ты остаёшься у стойки; за окнами дождь становится сильнее.", true
-		}
-		facts["tavern_drink"] = true
-		return outcome, "Хозяин ставит перед тобой кружку. Пиво горчит и пахнет дымом. Ты остаёшься у стойки.", true
+		result, message := s.Tavern.apply(state, progress, action, input)
+		return result, message, true
 	case "read_letter_brawl", "tavern_brawl":
 		prefix := ""
 		if action == "read_letter_brawl" {
