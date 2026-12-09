@@ -5,6 +5,7 @@ import CreateCharacter from './CreateCharacter.jsx';
 import MyCharacters from './MyCharacters.jsx';
 import CharacterDetails from './CharacterDetails.jsx';
 import StorySelect from './StorySelect.jsx';
+import AdventureCharacterSelect from './AdventureCharacterSelect.jsx';
 import SavedAdventure from './SavedAdventure.jsx';
 import MyAdventures from './MyAdventures.jsx';
 import { loginPath } from './api.js';
@@ -75,6 +76,7 @@ export default function App() {
         <Route path="/characters/new" element={<CreateCharacter />} />
         <Route path="/characters/:id" element={<CharacterDetails />} />
         <Route path="/stories" element={<StorySelect />} />
+        <Route path="/stories/characters" element={<AdventureCharacterSelect />} />
         <Route path="/my_adventures" element={<MyAdventures />} />
         <Route path="/play" element={<Navigate to="/stories" replace />} />
         <Route path="/play/:id" element={<SavedAdventure />} />

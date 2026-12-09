@@ -9,6 +9,10 @@ export function loginPath(next = window.location.pathname + window.location.sear
   return '/auth/index.html?' + new URLSearchParams({ mode: 'login', next });
 }
 
+export function adventureCharacterPath(params) {
+  return '/stories/characters?' + new URLSearchParams(params);
+}
+
 function apiFailure(message, status) {
   const failure = new Error(message || 'Не удалось связаться с сервером.');
   failure.status = status;

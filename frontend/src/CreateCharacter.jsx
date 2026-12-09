@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { api, STAT_LABELS } from './api.js';
+import { adventureCharacterPath, api, STAT_LABELS } from './api.js';
 import CharacterSheet from './CharacterSheet.jsx';
 import { useResource } from './useResource.js';
 import './CreateCharacter.css';
@@ -11,7 +11,7 @@ export default function CreateCharacter() {
   const scenarioId = params.get('scenario');
   const planAdventure = params.has('onboarding') || Boolean(scenarioId);
   const adventureParams = new URLSearchParams(scenarioId ? { scenario: scenarioId } : {});
-  const cancelPath = scenarioId ? '/stories?' + adventureParams : '/my_characters';
+  const cancelPath = scenarioId ? adventureCharacterPath(adventureParams) : '/my_characters';
   const { data: classes, error: loadError } = useResource('/classes');
   const [name, setName] = useState('');
   const [classId, setClassId] = useState('');
@@ -36,7 +36,7 @@ export default function CreateCharacter() {
       });
       if (planAdventure) {
         adventureParams.set('character', character.id);
-        navigate('/stories?' + adventureParams, { replace: true });
+        navigate(adventureCharacterPath(adventureParams), { replace: true });
       } else {
         navigate('/characters/' + character.id, { replace: true });
       }
