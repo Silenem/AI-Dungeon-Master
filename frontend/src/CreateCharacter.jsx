@@ -35,7 +35,6 @@ export default function CreateCharacter() {
         body: { name: name.trim(), class_id: selected.id, backstory },
       });
       if (planAdventure) {
-        adventureParams.set('character', character.id);
         navigate(adventureCharacterPath(adventureParams), { replace: true });
       } else {
         navigate('/characters/' + character.id, { replace: true });

@@ -10,7 +10,8 @@ export function loginPath(next = window.location.pathname + window.location.sear
 }
 
 export function adventureCharacterPath(params) {
-  return '/stories/characters?' + new URLSearchParams(params);
+  const query = new URLSearchParams(params).toString();
+  return '/stories/characters' + (query ? '?' + query : '');
 }
 
 function apiFailure(message, status) {

@@ -22,28 +22,6 @@
 .adventure-character-list .game-card p { margin: 0.25rem 0 0; color: var(--text-muted); }
 .adventure-character-list .btn-primary { flex-shrink: 0; }
 
-.adventure-confirmation {
-  box-sizing: border-box;
-  width: min(28rem, calc(100% - 2rem));
-  max-height: calc(100% - 2rem);
-  margin: auto;
-  padding: clamp(1rem, 5vw, 1.75rem);
-  border: 1px solid var(--border-color);
-  border-radius: 0.65rem;
-  background: #131b2b;
-  color: var(--text-main);
-  overflow-wrap: anywhere;
-}
-.light .adventure-confirmation { background: #fffaf3; }
-.adventure-confirmation::backdrop { background: rgb(5 8 15 / 68%); }
-.adventure-confirmation form { display: grid; gap: 1rem; }
-.adventure-confirmation .page-actions {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 0.65rem;
-}
-.adventure-confirmation .page-actions > button { width: auto; }
-
 .adventure-header {
   display: flex;
   align-items: start;
